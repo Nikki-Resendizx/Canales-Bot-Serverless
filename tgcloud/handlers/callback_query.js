@@ -82,7 +82,7 @@ async function isUserbotAuthorized(userId) {
   return Number(userId) === OWNER_ID || (await getUserbotAuthorizedUsers()).includes(Number(userId));
 }
 async function userbotRequest(path, method = 'GET', payload = undefined) {
-  const base = runtimeEnv('USERBOT_API_URL').replace(/\\/+$/, '');
+  const base = runtimeEnv('USERBOT_API_URL').replace(/\/+$/, '');
   const token = runtimeEnv('INTERNAL_API_TOKEN');
   if (!base || !token) return { ok: false, error: 'Faltan USERBOT_API_URL o INTERNAL_API_TOKEN en los secretos del bot.' };
   try {
@@ -102,7 +102,7 @@ async function userbotRequest(path, method = 'GET', payload = undefined) {
 function userbotWebAppUrl() {
   const direct = runtimeEnv('USERBOT_WEBAPP_URL');
   if (direct) return direct;
-  const base = runtimeEnv('USERBOT_API_URL').replace(/\\/+$/, '');
+  const base = runtimeEnv('USERBOT_API_URL').replace(/\/+$/, '');
   return base ? base + '/miniapp' : '';
 }
 async function canManageChannel(userId, channelId) {
@@ -555,7 +555,7 @@ export default async function (query) {
     const webUrl = userbotWebAppUrl();
     const statusText = status.ok
       ? (status.data.connected ? '🟢 Conectada' : '⚪ Sin conectar') +
-        (status.data.accountName ? '\\nCuenta: ' + String(status.data.accountName).slice(0, 80) : '')
+        (status.data.accountName ? '\nCuenta: ' + String(status.data.accountName).slice(0, 80) : '')
       : '⚠️ Servicio MTProto no disponible/configurado: ' + status.error;
     const keyboard = [];
     if (webUrl) keyboard.push([{ text: '🌐 ABRIR WEBAPP USERBOT', web_app: { url: webUrl } }]);
@@ -570,12 +570,12 @@ export default async function (query) {
     }
     keyboard.push([{ text: '🔙 VOLVER AL PANEL', callback_data: 'admin:back' }]);
     await answer(query);
-    await renderPanel('🔐 USERBOT MTProto\\n\\n' + statusText +
-      '\\n\\nAcceso: ' + (owner ? 'OWNER · control total' : 'ADMINISTRADOR AUTORIZADO') +
-      (owner ? '\\n\\nAdministradores autorizados: ' + authorized.length +
-        (authorized.length ? '\\n' + authorized.join(', ') : '') +
-        '\\n\\nSolo tú puedes conceder o revocar estos permisos.' :
-        '\\n\\nTu acceso fue concedido individualmente por el OWNER.'), keyboard);
+    await renderPanel('🔐 USERBOT MTProto\n\n' + statusText +
+      '\n\nAcceso: ' + (owner ? 'OWNER · control total' : 'ADMINISTRADOR AUTORIZADO') +
+      (owner ? '\n\nAdministradores autorizados: ' + authorized.length +
+        (authorized.length ? '\n' + authorized.join(', ') : '') +
+        '\n\nSolo tú puedes conceder o revocar estos permisos.' :
+        '\n\nTu acceso fue concedido individualmente por el OWNER.'), keyboard);
     return;
   }
   if (section === 'userbotadd') {
@@ -586,10 +586,10 @@ export default async function (query) {
     await answer(query);
     await api.sendMessage({
       chat_id: chatId,
-      text: '[CBUSERBOT:ADD]\\n✍️ Envía el ID numérico de Telegram del administrador que quieres autorizar para USERBOT.',
+      text: '[CBUSERBOT:ADD]\n✍️ Envía el ID numérico de Telegram del administrador que quieres autorizar para USERBOT.',
       reply_markup: { force_reply: true, selective: true },
     });
-    await renderPanel('➕ AUTORIZAR USERBOT\\n\\nResponde al mensaje del bot con el ID numérico. Esto no modifica su rango de administrador general.', [
+    await renderPanel('➕ AUTORIZAR USERBOT\n\nResponde al mensaje del bot con el ID numérico. Esto no modifica su rango de administrador general.', [
       [{ text: '🔙 USERBOT', callback_data: 'admin:userbot' }],
     ]);
     return;
