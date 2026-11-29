@@ -76,7 +76,7 @@ async function saveUserbotAuthorizedUsers(ids, actorId) {
   }
 }
 async function userbotRequest(path, method = 'GET', payload = undefined) {
-  const base = runtimeEnv('USERBOT_API_URL').replace(/\\/+$/, '');
+  const base = runtimeEnv('USERBOT_API_URL').replace(/\/+$/, '');
   const token = runtimeEnv('INTERNAL_API_TOKEN');
   if (!base || !token) return { ok: false, error: 'Faltan USERBOT_API_URL o INTERNAL_API_TOKEN en los secretos del bot.' };
   try {
@@ -561,7 +561,7 @@ export default async function (message) {
   }
 
 
-  const userbotPrompt = String(message.reply_to_message?.text ?? '').match(/\\[CBUSERBOT:ADD\\]/i);
+  const userbotPrompt = String(message.reply_to_message?.text ?? '').match(/\[CBUSERBOT:ADD\]/i);
   if (userbotPrompt && isPrivate && userId === OWNER_ID && text && !text.startsWith('/')) {
     const target = parseId(text.trim());
     if (!Number.isSafeInteger(target) || target <= 0 || target === OWNER_ID) {
@@ -575,12 +575,12 @@ export default async function (message) {
     }
     const result = await userbotRequest('/internal/access/grant', 'POST', { userId: target });
     if (!result.ok) {
-      await say(chatId, '⛔ No se pudo autorizar USERBOT en el servicio MTProto. No se guardó el permiso local.\\n' + result.error);
+      await say(chatId, '⛔ No se pudo autorizar USERBOT en el servicio MTProto. No se guardó el permiso local.\n' + result.error);
       return;
     }
     await saveUserbotAuthorizedUsers([...current, target], userId);
-    await say(chatId, '✅ USERBOT autorizado para el ID ' + target + '.\\nEl administrador no recibe permisos adicionales del panel general.');
-    await sendTopicNotification('admins', '🔐 USERBOT AUTORIZADO\\nID: ' + target + '\\nAutorizado por OWNER: ' + userId);
+    await say(chatId, '✅ USERBOT autorizado para el ID ' + target + '.\nEl administrador no recibe permisos adicionales del panel general.');
+    await sendTopicNotification('admins', '🔐 USERBOT AUTORIZADO\nID: ' + target + '\nAutorizado por OWNER: ' + userId);
     return;
   }
 
