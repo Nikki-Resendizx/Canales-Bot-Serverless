@@ -19,7 +19,7 @@ const NAV_DEFAULTS = {
   publications: '💰 PUBLICACIONES', buttons: '🔘 BOTONES', formats: '🎨 FORMATOS',
   reactions: '🔔 REACCIONES', stars: '⭐ PREMIUM / ESTRELLAS', admins: '👥 ADMINISTRADORES',
   stats: '📊 ESTADÍSTICAS', settings: '⚙️ CONFIGURACIÓN', close: '❌ CERRAR', navigation: '🧭 NAVEGACIÓN',
-  requests: '📥 SOLICITUDES DE INGRESO', filters: '🔏 FILTROS', scheduled: '🗓️ PROGRAMACIONES', recipientlists: '📋 LISTAS DE DESTINOS', back: '🔙 VOLVER',
+  requests: '📥 SOLICITUDES DE INGRESO', filters: '🔏 FILTROS', scheduled: '🗓️ PROGRAMACIONES', recipientlists: '📋 LISTAS DE DESTINOS', userbot: '🔐 USERBOT MTProto', back: '🔙 VOLVER',
 };
 async function navText(key) {
   // El menú principal debe poder abrirse incluso si la migración de bot_texts aún no terminó.
@@ -40,6 +40,7 @@ async function buildMainMenu() {
     ['scheduled', 'recipientlists', 'reactions'],
     ['publications', 'stars', 'stats'],
     ['admins', 'testmode', 'settings'],
+    ['userbot'],
     ['navigation', 'close'],
   ];
   const menu = [];
@@ -53,6 +54,56 @@ async function buildMainMenu() {
 async function isAdmin(userId) {
   if (Number(userId) === OWNER_ID) return true;
   return Boolean(await db.select().from(admins).where(eq(admins.userId, Number(userId))).get());
+}
+
+const USERBOT_ACCESS_KEY = 'userbot_authorized_users';
+function runtimeEnv(name) {
+  return typeof process !== 'undefined' ? String(process.env?.[name] ?? '').trim() : '';
+}
+async function getUserbotAuthorizedUsers() {
+  try {
+    const row = await db.select().from(botTexts).where(eq(botTexts.textKey, USERBOT_ACCESS_KEY)).get();
+    const parsed = JSON.parse(String(row?.body || '[]'));
+    return [...new Set((Array.isArray(parsed) ? parsed : [])
+      .map(Number).filter(id => Number.isSafeInteger(id) && id > 0 && id !== OWNER_ID))];
+  } catch { return []; }
+}
+async function saveUserbotAuthorizedUsers(ids, actorId) {
+  const body = JSON.stringify([...new Set(ids.map(Number).filter(id => Number.isSafeInteger(id) && id > 0 && id !== OWNER_ID))]);
+  const existing = await db.select().from(botTexts).where(eq(botTexts.textKey, USERBOT_ACCESS_KEY)).get();
+  if (existing) {
+    await db.update(botTexts).set({ body, updatedBy: Number(actorId), updatedAt: Date.now() })
+      .where(eq(botTexts.textKey, USERBOT_ACCESS_KEY)).run();
+  } else {
+    await db.insert(botTexts).values({ textKey: USERBOT_ACCESS_KEY, body, updatedBy: Number(actorId), updatedAt: Date.now() }).run();
+  }
+}
+async function isUserbotAuthorized(userId) {
+  return Number(userId) === OWNER_ID || (await getUserbotAuthorizedUsers()).includes(Number(userId));
+}
+async function userbotRequest(path, method = 'GET', payload = undefined) {
+  const base = runtimeEnv('USERBOT_API_URL').replace(/\\/+$/, '');
+  const token = runtimeEnv('INTERNAL_API_TOKEN');
+  if (!base || !token) return { ok: false, error: 'Faltan USERBOT_API_URL o INTERNAL_API_TOKEN en los secretos del bot.' };
+  try {
+    const response = await fetch(base + path, {
+      method,
+      headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+      ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
+    });
+    const raw = await response.text();
+    let data = {};
+    try { data = raw ? JSON.parse(raw) : {}; } catch { data = { message: raw.slice(0, 240) }; }
+    return response.ok ? { ok: true, data } : { ok: false, error: String(data.error || data.message || ('HTTP ' + response.status)) };
+  } catch (error) {
+    return { ok: false, error: String(error?.message || error).slice(0, 240) };
+  }
+}
+function userbotWebAppUrl() {
+  const direct = runtimeEnv('USERBOT_WEBAPP_URL');
+  if (direct) return direct;
+  const base = runtimeEnv('USERBOT_API_URL').replace(/\\/+$/, '');
+  return base ? base + '/miniapp' : '';
 }
 async function canManageChannel(userId, channelId) {
   if (!(await isAdmin(userId))) return false;
@@ -491,6 +542,82 @@ export default async function (query) {
 
   const parts = data.split(':');
   const section = parts[1];
+
+
+  if (section === 'userbot') {
+    if (!(await isUserbotAuthorized(userId))) {
+      await answer(query, '⛔ USERBOT: acceso exclusivo del OWNER y administradores autorizados por él.', true);
+      return;
+    }
+    const owner = userId === OWNER_ID;
+    const authorized = await getUserbotAuthorizedUsers();
+    const status = await userbotRequest('/internal/status');
+    const webUrl = userbotWebAppUrl();
+    const statusText = status.ok
+      ? (status.data.connected ? '🟢 Conectada' : '⚪ Sin conectar') +
+        (status.data.accountName ? '\\nCuenta: ' + String(status.data.accountName).slice(0, 80) : '')
+      : '⚠️ Servicio MTProto no disponible/configurado: ' + status.error;
+    const keyboard = [];
+    if (webUrl) keyboard.push([{ text: '🌐 ABRIR WEBAPP USERBOT', web_app: { url: webUrl } }]);
+    if (owner) {
+      keyboard.push([{ text: '➕ Autorizar administrador', callback_data: 'admin:userbotadd' }]);
+      for (const id of authorized.slice(0, 30)) {
+        keyboard.push([{ text: '➖ Revocar acceso · ' + id, callback_data: 'admin:userbotrevoke:' + id }]);
+      }
+      keyboard.push([{ text: '🔄 Actualizar estado', callback_data: 'admin:userbot' }]);
+    } else {
+      keyboard.push([{ text: '🔄 Actualizar estado', callback_data: 'admin:userbot' }]);
+    }
+    keyboard.push([{ text: '🔙 VOLVER AL PANEL', callback_data: 'admin:back' }]);
+    await answer(query);
+    await renderPanel('🔐 USERBOT MTProto\\n\\n' + statusText +
+      '\\n\\nAcceso: ' + (owner ? 'OWNER · control total' : 'ADMINISTRADOR AUTORIZADO') +
+      (owner ? '\\n\\nAdministradores autorizados: ' + authorized.length +
+        (authorized.length ? '\\n' + authorized.join(', ') : '') +
+        '\\n\\nSolo tú puedes conceder o revocar estos permisos.' :
+        '\\n\\nTu acceso fue concedido individualmente por el OWNER.'), keyboard);
+    return;
+  }
+  if (section === 'userbotadd') {
+    if (userId !== OWNER_ID) {
+      await answer(query, 'Solo el OWNER puede autorizar administradores.', true);
+      return;
+    }
+    await answer(query);
+    await api.sendMessage({
+      chat_id: chatId,
+      text: '[CBUSERBOT:ADD]\\n✍️ Envía el ID numérico de Telegram del administrador que quieres autorizar para USERBOT.',
+      reply_markup: { force_reply: true, selective: true },
+    });
+    await renderPanel('➕ AUTORIZAR USERBOT\\n\\nResponde al mensaje del bot con el ID numérico. Esto no modifica su rango de administrador general.', [
+      [{ text: '🔙 USERBOT', callback_data: 'admin:userbot' }],
+    ]);
+    return;
+  }
+  if (section === 'userbotrevoke') {
+    if (userId !== OWNER_ID) {
+      await answer(query, 'Solo el OWNER puede revocar autorizaciones.', true);
+      return;
+    }
+    const target = Number(parts[2]);
+    if (!Number.isSafeInteger(target) || target <= 0 || target === OWNER_ID) {
+      await answer(query, 'ID no válido.', true);
+      return;
+    }
+    const result = await userbotRequest('/internal/access/revoke', 'POST', { userId: target });
+    if (!result.ok) {
+      await answer(query, 'No se pudo revocar en el servicio: ' + result.error.slice(0, 150), true);
+      return;
+    }
+    const current = await getUserbotAuthorizedUsers();
+    await saveUserbotAuthorizedUsers(current.filter(id => id !== target), userId);
+    await answer(query, 'Acceso USERBOT revocado.');
+    await renderPanel('✅ Acceso USERBOT revocado para ' + target + '.', [
+      [{ text: '🔄 Volver a USERBOT', callback_data: 'admin:userbot' }],
+      [{ text: '🔙 Panel', callback_data: 'admin:back' }],
+    ]);
+    return;
+  }
 
   if (section === 'settings') {
     const keyboard = [
