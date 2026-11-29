@@ -52,6 +52,47 @@ async function isAdmin(userId) {
   if (Number(userId) === OWNER_ID) return true;
   return Boolean(await db.select().from(admins).where(eq(admins.userId, Number(userId))).get());
 }
+
+const USERBOT_ACCESS_KEY = 'userbot_authorized_users';
+function runtimeEnv(name) {
+  return typeof process !== 'undefined' ? String(process.env?.[name] ?? '').trim() : '';
+}
+async function getUserbotAuthorizedUsers() {
+  try {
+    const row = await db.select().from(botTexts).where(eq(botTexts.textKey, USERBOT_ACCESS_KEY)).get();
+    const parsed = JSON.parse(String(row?.body || '[]'));
+    return [...new Set((Array.isArray(parsed) ? parsed : [])
+      .map(Number).filter(id => Number.isSafeInteger(id) && id > 0 && id !== OWNER_ID))];
+  } catch { return []; }
+}
+async function saveUserbotAuthorizedUsers(ids, actorId) {
+  const body = JSON.stringify([...new Set(ids.map(Number).filter(id => Number.isSafeInteger(id) && id > 0 && id !== OWNER_ID))]);
+  const existing = await db.select().from(botTexts).where(eq(botTexts.textKey, USERBOT_ACCESS_KEY)).get();
+  if (existing) {
+    await db.update(botTexts).set({ body, updatedBy: Number(actorId), updatedAt: now() })
+      .where(eq(botTexts.textKey, USERBOT_ACCESS_KEY)).run();
+  } else {
+    await db.insert(botTexts).values({ textKey: USERBOT_ACCESS_KEY, body, updatedBy: Number(actorId), updatedAt: now() }).run();
+  }
+}
+async function userbotRequest(path, method = 'GET', payload = undefined) {
+  const base = runtimeEnv('USERBOT_API_URL').replace(/\\/+$/, '');
+  const token = runtimeEnv('INTERNAL_API_TOKEN');
+  if (!base || !token) return { ok: false, error: 'Faltan USERBOT_API_URL o INTERNAL_API_TOKEN en los secretos del bot.' };
+  try {
+    const response = await fetch(base + path, {
+      method,
+      headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+      ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
+    });
+    const raw = await response.text();
+    let data = {};
+    try { data = raw ? JSON.parse(raw) : {}; } catch { data = { message: raw.slice(0, 240) }; }
+    return response.ok ? { ok: true, data } : { ok: false, error: String(data.error || data.message || ('HTTP ' + response.status)) };
+  } catch (error) {
+    return { ok: false, error: String(error?.message || error).slice(0, 240) };
+  }
+}
 async function canManageChannel(userId, channelId) {
   if (!(await isAdmin(userId))) return false;
   const channel = await db.select().from(channels).where(eq(channels.chatId, Number(channelId))).get();
@@ -112,6 +153,7 @@ const NAV_DEFAULTS = {
   publications: '💰 PUBLICACIONES', buttons: '🔘 BOTONES', formats: '🎨 FORMATOS',
   reactions: '🔔 REACCIONES', stars: '⭐ PREMIUM / ESTRELLAS', admins: '👥 ADMINISTRADORES',
   stats: '📊 ESTADÍSTICAS', settings: '⚙️ CONFIGURACIÓN', close: '❌ CERRAR', navigation: '🧭 NAVEGACIÓN', filters: '🔏 FILTROS', scheduled: '🗓️ PROGRAMACIONES', recipientlists: '📋 LISTAS DE DESTINOS',
+  userbot: '🔐 USERBOT MTProto',
   back: '🔙 VOLVER',
 };
 async function navText(key) {
@@ -133,6 +175,7 @@ async function buildMainMenu() {
     ['scheduled', 'recipientlists', 'reactions'],
     ['publications', 'stars', 'stats'],
     ['admins', 'testmode', 'settings'],
+    ['userbot'],
     ['navigation', 'close'],
   ];
   const menu = [];
@@ -514,6 +557,30 @@ export default async function (message) {
     } else {
       await say(chatId, '✅ Pago confirmado. El contenido requiere revisión del administrador; conserva este mensaje como comprobante.');
     }
+    return;
+  }
+
+
+  const userbotPrompt = String(message.reply_to_message?.text ?? '').match(/\\[CBUSERBOT:ADD\\]/i);
+  if (userbotPrompt && isPrivate && userId === OWNER_ID && text && !text.startsWith('/')) {
+    const target = parseId(text.trim());
+    if (!Number.isSafeInteger(target) || target <= 0 || target === OWNER_ID) {
+      await say(chatId, '⚠️ Envía un ID numérico válido. El OWNER no necesita autorización adicional.');
+      return;
+    }
+    const current = await getUserbotAuthorizedUsers();
+    if (current.includes(target)) {
+      await say(chatId, 'ℹ️ El usuario ' + target + ' ya tiene autorización USERBOT.');
+      return;
+    }
+    const result = await userbotRequest('/internal/access/grant', 'POST', { userId: target });
+    if (!result.ok) {
+      await say(chatId, '⛔ No se pudo autorizar USERBOT en el servicio MTProto. No se guardó el permiso local.\\n' + result.error);
+      return;
+    }
+    await saveUserbotAuthorizedUsers([...current, target], userId);
+    await say(chatId, '✅ USERBOT autorizado para el ID ' + target + '.\\nEl administrador no recibe permisos adicionales del panel general.');
+    await sendTopicNotification('admins', '🔐 USERBOT AUTORIZADO\\nID: ' + target + '\\nAutorizado por OWNER: ' + userId);
     return;
   }
 
