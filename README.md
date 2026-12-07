@@ -35,6 +35,8 @@ El código y los módulos están en la rama `main`. GitHub Actions valida la sin
 - Publicaciones de pago con Telegram Stars: flujo por comandos y creación de publicaciones de texto desde el panel, factura XTR, validación pre-checkout y entrega tras confirmar el pago.
 - Reportes de cambios de reacciones identificadas y conteos agregados, enviados al tema central REACCIONES. Los conteos agregados nunca se presentan como si identificaran usuarios.
 - Alertas de publicaciones nuevas enviadas al tema PUBLICACIONES del grupo central.
+- Notificaciones 2.0: usuarios, solicitudes, reacciones, publicaciones, distribución y errores se consolidan en un único mensaje editable por tema cada ventana de cinco minutos. Los eventos completos quedan registrados en `notification_events` durante 30 días; las alertas administrativas, de blacklist, coincidencias de IDs y cambios del sistema continúan siendo inmediatas.
+- Protección de envíos de notificaciones: reintentos limitados ante `retry_after` de Telegram. Consultar estadísticas desde el panel ya no genera un aviso adicional en el grupo.
 - Estadísticas de canales, rutas, plantillas, blacklist, publicaciones, compras y reacciones.
 - Registro de usuarios observados para resolver usernames sin inventar IDs.
 
