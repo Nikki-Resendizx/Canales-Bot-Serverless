@@ -21,12 +21,10 @@ export default async function (update) {
   if (isAdminNow && !wasAdmin) {
     const details = ['🆕 BOT AÑADIDO A UN CHAT', 'Nombre: ' + chatTitle, 'Tipo: ' + chat.type, 'ID: ' + chat.id, 'Añadido por: ' + (actorId || 'No disponible'), 'Permiso: administrador'];
     await sendTopicNotification('new_chat', details.join('\n'));
-    await sendTopicNotification('system', '🤖 BOT ACTIVADO EN CHAT\n' + details.slice(1).join('\n'));
   }
   if (!isAdminNow && wasAdmin) {
     const details = ['🚪 BOT RETIRADO O SIN PERMISOS DE ADMINISTRADOR', 'Nombre: ' + chatTitle, 'Tipo: ' + chat.type, 'ID: ' + chat.id, 'Nuevo estado: ' + newStatus];
     await sendTopicNotification('system', details.join('\n'));
-    await sendTopicNotification('new_chat', details.join('\n'));
   }
 
   if (isAdminNow) {
