@@ -146,6 +146,27 @@ export const notificationTopics = table('notification_topics', {
   updatedAt: integer('updated_at').notNull(),
 });
 
+// Estado de resúmenes editables: un único mensaje por tema y ventana de cinco minutos.
+export const notificationState = table('notification_state', {
+  topicKey: text('topic_key').primaryKey(),
+  windowStart: integer('window_start').notNull(),
+  chatId: integer('chat_id').notNull(),
+  messageThreadId: integer('message_thread_id').notNull(),
+  messageId: integer('message_id').notNull().default(0),
+  eventCount: integer('event_count').notNull().default(0),
+  updatedAt: integer('updated_at').notNull(),
+  lastCleanupAt: integer('last_cleanup_at').notNull().default(0),
+});
+
+// Historial persistente de cada evento incluido en un resumen (retención de 30 días).
+export const notificationEvents = table('notification_events', {
+  eventKey: text('event_key').primaryKey(),
+  windowKey: text('window_key').notNull(),
+  topicKey: text('topic_key').notNull(),
+  body: text('body').notNull().default(''),
+  createdAt: integer('created_at').notNull(),
+});
+
 export const joinRequests = table('join_requests', {
   requestKey: text('request_key').primaryKey(),
   chatId: integer('chat_id').notNull(),
