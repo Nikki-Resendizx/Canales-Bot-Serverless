@@ -2094,14 +2094,7 @@ export default async function (message) {
         db.select().from(reactionReports).all(),
       ]);
       await say(chatId, `📊 ESTADÍSTICAS\nCanales: ${channelRows.length}\nRutas: ${routeRows.length}\nPlantillas: ${templateRows.length}\nBlacklist: ${banRows.length}\nPublicaciones: ${pubRows.length}\nCompras registradas: ${purchaseRows.length}\nReacciones identificadas: ${reactionRows.length}`);
-      await sendTopicNotification('stats', [
-        '📊 CONSULTA DE ESTADÍSTICAS', 'Solicitante: ' + userId,
-        'Canales: ' + channelRows.length, 'Rutas: ' + routeRows.length,
-        'Plantillas: ' + templateRows.length, 'Blacklist: ' + banRows.length,
-        'Publicaciones: ' + pubRows.length, 'Compras: ' + purchaseRows.length,
-        'Reacciones identificadas: ' + reactionRows.length,
-      ].join('\n'));
-      return;
+        return;
     }
     if (command === '/addadmin' || command === '/deladmin') {
       if (userId !== OWNER_ID) return void await say(chatId, '⛔ Solo el propietario puede gestionar administradores.');
