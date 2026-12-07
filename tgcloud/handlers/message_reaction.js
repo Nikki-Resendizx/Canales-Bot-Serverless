@@ -52,5 +52,5 @@ export default async function (update) {
     'ID: ' + user.id,
     'Antes: ' + oldReaction,
     'Ahora: ' + newReaction,
-  ].join('\\n'));
+  ].join('\n'));
 }
