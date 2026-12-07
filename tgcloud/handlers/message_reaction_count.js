@@ -1,5 +1,6 @@
 import { db } from 'sdk';
-import { reactionCountReports } from '../schema.js';
+import { eq } from 'sdk/db';
+import { notificationTopics, reactionCountReports } from '../schema.js';
 import { sendTopicNotification } from '../lib/notifications.js';
 
 function describeCount(item) {
@@ -13,7 +14,7 @@ function describeCount(item) {
 function postLink(chat, messageId) {
   if (chat?.username) return 'https://t.me/' + chat.username + '/' + messageId;
   const id = String(chat?.id ?? '');
-  if (/^-100\\d+$/.test(id)) return 'https://t.me/c/' + id.slice(4) + '/' + messageId;
+  if (/^-100\d+$/.test(id)) return 'https://t.me/c/' + id.slice(4) + '/' + messageId;
   return 'enlace no disponible';
 }
 
@@ -22,6 +23,12 @@ export default async function (update) {
   const chatId = Number(chat?.id);
   const messageId = Number(update?.message_id);
   if (!Number.isSafeInteger(chatId) || !Number.isSafeInteger(messageId)) return;
+
+  const reactionTopic = await db.select().from(notificationTopics)
+    .where(eq(notificationTopics.topicKey, 'reactions')).get();
+  if (!reactionTopic || !Number.isSafeInteger(Number(reactionTopic.chatId)) ||
+      !Number.isSafeInteger(Number(reactionTopic.messageThreadId)) ||
+      Number(reactionTopic.messageThreadId) <= 0 || Number(reactionTopic.chatId) === chatId) return;
 
   const counts = (Array.isArray(update.reactions) ? update.reactions : []).map(describeCount);
   const timestamp = Date.now();
