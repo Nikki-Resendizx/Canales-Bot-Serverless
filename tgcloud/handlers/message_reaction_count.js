@@ -40,8 +40,8 @@ export default async function (update) {
     'Canal: ' + String(chat?.title ?? chat?.username ?? chatId),
     'Publicación: ' + postLink(chat, messageId),
     'Reacciones totales: ' + total,
-    counts.length ? counts.map(item => '• ' + item.emoji + ': ' + item.count).join('\\n') : 'Sin reacciones actuales.',
+    counts.length ? counts.map(item => '• ' + item.emoji + ': ' + item.count).join('\n') : 'Sin reacciones actuales.',
     '',
     'ℹ️ Telegram entrega este evento como conteo agregado; no identifica a los usuarios.',
-  ].join('\\n'));
+  ].join('\n'));
 }
