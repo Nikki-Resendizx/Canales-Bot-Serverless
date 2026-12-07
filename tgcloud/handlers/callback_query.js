@@ -2516,17 +2516,6 @@ export default async function (query) {
       db.select().from(reactionReports).all(),
     ]);
     await renderPanel(`📊 ESTADÍSTICAS\nCanales: ${c.length}\nRutas: ${r.length}\nPlantillas: ${t.length}\nBlacklist: ${b.length}\nPublicaciones: ${p.length}\nCompras registradas: ${purchaseRows.length}\nReacciones identificadas registradas: ${reactionRows.length}`, [[{ text: await navText('back'), callback_data: 'admin:back' }]]);
-    await sendTopicNotification('stats', [
-      '📊 CONSULTA DE ESTADÍSTICAS',
-      'Solicitante: ' + userId,
-      'Canales: ' + c.length,
-      'Rutas: ' + r.length,
-      'Plantillas: ' + t.length,
-      'Blacklist: ' + b.length,
-      'Publicaciones: ' + p.length,
-      'Compras: ' + purchaseRows.length,
-      'Reacciones identificadas: ' + reactionRows.length,
-    ].join('\n'));
     return;
   }
   if (section === 'stars') {
