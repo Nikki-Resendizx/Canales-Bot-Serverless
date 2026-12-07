@@ -58,9 +58,6 @@ export default async function (update) {
     'Fecha: ' + new Date().toLocaleString('es-MX', { timeZone: 'America/Mexico_City' }),
   ].join('\n');
   await sendTopicNotification('users', eventText);
-  if (!knownBefore) {
-    await sendTopicNotification('users', '🆕 PRIMER REGISTRO DEL USUARIO\n' + eventText);
-  }
 
   const banned = await db.select().from(globalBans).where(eq(globalBans.userId, Number(user.id))).get();
   if (banned) {
