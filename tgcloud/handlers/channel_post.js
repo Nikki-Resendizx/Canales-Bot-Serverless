@@ -551,9 +551,9 @@ export default async function (post) {
       try {
         await sendTopicNotification('publications', [
           '📣 NUEVA PUBLICACIÓN EN CANAL CONECTADO',
-          \`Canal: \${post.chat.title ?? post.chat.username ?? sourceId}\`,
-          \`Tipo: \${type}\`,
-          \`Publicación: \${postLink}\`,
+          'Canal: ' + String(post.chat.title ?? post.chat.username ?? sourceId),
+          'Tipo: ' + type,
+          'Publicación: ' + postLink,
         ].join('\n'), { link_preview_options: { is_disabled: true } });
       } catch (error) {
         console.log('No se pudo enviar el aviso al tema PUBLICACIONES', String(error));
