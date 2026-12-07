@@ -7,7 +7,6 @@ import {
 } from '../schema.js';
 
 import { defaultFilterConfig, mergeFilterConfigs } from '../lib/message_filters.js';
-import { sendTopicNotification } from '../lib/notifications.js';
 
 const OWNER_ID = 8424447837;
 const NAV_DEFAULTS = {
