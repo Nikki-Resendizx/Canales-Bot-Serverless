@@ -1,5 +1,6 @@
 import { db } from 'sdk';
-import { reactionReports } from '../schema.js';
+import { eq } from 'sdk/db';
+import { notificationTopics, reactionReports } from '../schema.js';
 import { sendTopicNotification } from '../lib/notifications.js';
 
 function describeReaction(reaction) {
@@ -15,7 +16,7 @@ function describeReaction(reaction) {
 function getPostLink(chat, messageId) {
   if (chat?.username) return 'https://t.me/' + chat.username + '/' + messageId;
   const chatId = String(chat?.id ?? '');
-  if (/^-100\\d+$/.test(chatId)) return 'https://t.me/c/' + chatId.slice(4) + '/' + messageId;
+  if (/^-100\d+$/.test(chatId)) return 'https://t.me/c/' + chatId.slice(4) + '/' + messageId;
   return 'enlace no disponible';
 }
 
@@ -25,6 +26,12 @@ export default async function (update) {
   const messageId = Number(update?.message_id);
   const user = update?.user;
   if (!Number.isSafeInteger(chatId) || !Number.isSafeInteger(messageId) || !Number.isSafeInteger(Number(user?.id))) return;
+
+  const reactionTopic = await db.select().from(notificationTopics)
+    .where(eq(notificationTopics.topicKey, 'reactions')).get();
+  if (!reactionTopic || !Number.isSafeInteger(Number(reactionTopic.chatId)) ||
+      !Number.isSafeInteger(Number(reactionTopic.messageThreadId)) ||
+      Number(reactionTopic.messageThreadId) <= 0 || Number(reactionTopic.chatId) === chatId) return;
 
   const oldReaction = describeReaction(update.old_reaction);
   const newReaction = describeReaction(update.new_reaction);
