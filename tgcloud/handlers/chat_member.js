@@ -54,6 +54,7 @@ export default async function (update) {
     'Nombre: ' + displayName,
     'Usuario: ' + userLabel,
     'ID del usuario: ' + user.id,
+    'Registro: ' + (knownBefore ? 'Usuario conocido' : 'Primer registro'),
     'Fecha: ' + new Date().toLocaleString('es-MX', { timeZone: 'America/Mexico_City' }),
   ].join('\n');
   await sendTopicNotification('users', eventText);
