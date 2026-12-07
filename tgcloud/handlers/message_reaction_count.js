@@ -1,20 +1,19 @@
-import { api, db } from 'sdk';
-import { eq } from 'sdk/db';
+import { db } from 'sdk';
 import { reactionCountReports } from '../schema.js';
 import { sendTopicNotification } from '../lib/notifications.js';
 
 function describeCount(item) {
   if (!item || typeof item !== 'object') return { emoji: 'reacción desconocida', count: 0 };
   const emoji = item.type === 'custom_emoji'
-    ? `emoji personalizado (ID: ${item.custom_emoji_id ?? 'no disponible'})`
+    ? 'emoji personalizado (ID: ' + String(item.custom_emoji_id ?? 'no disponible') + ')'
     : String(item.emoji ?? item.type ?? 'reacción');
   return { emoji, count: Number(item.total_count ?? 0) };
 }
 
 function postLink(chat, messageId) {
-  if (chat?.username) return `https://t.me/${chat.username}/${messageId}`;
+  if (chat?.username) return 'https://t.me/' + chat.username + '/' + messageId;
   const id = String(chat?.id ?? '');
-  if (/^-100\d+$/.test(id)) return `https://t.me/c/${id.slice(4)}/${messageId}`;
+  if (/^-100\\d+$/.test(id)) return 'https://t.me/c/' + id.slice(4) + '/' + messageId;
   return 'enlace no disponible';
 }
 
@@ -26,7 +25,7 @@ export default async function (update) {
 
   const counts = (Array.isArray(update.reactions) ? update.reactions : []).map(describeCount);
   const timestamp = Date.now();
-  const reportKey = \`\${chatId}:\${messageId}:\${timestamp}\`;
+  const reportKey = [chatId, messageId, timestamp].join(':');
   await db.insert(reactionCountReports).values({
     reportKey,
     channelId: chatId,
@@ -38,11 +37,11 @@ export default async function (update) {
   const total = counts.reduce((sum, item) => sum + item.count, 0);
   await sendTopicNotification('reactions', [
     '📊 CONTEO DE REACCIONES (AGREGADO)',
-    \`Canal: \${chat?.title ?? chat?.username ?? chatId}\`,
-    \`Publicación: \${postLink(chat, messageId)}\`,
-    \`Reacciones totales: \${total}\`,
-    counts.length ? counts.map(item => \`• \${item.emoji}: \${item.count}\`).join('\n') : 'Sin reacciones actuales.',
+    'Canal: ' + String(chat?.title ?? chat?.username ?? chatId),
+    'Publicación: ' + postLink(chat, messageId),
+    'Reacciones totales: ' + total,
+    counts.length ? counts.map(item => '• ' + item.emoji + ': ' + item.count).join('\\n') : 'Sin reacciones actuales.',
     '',
     'ℹ️ Telegram entrega este evento como conteo agregado; no identifica a los usuarios.',
-  ].join('\n'));
+  ].join('\\n'));
 }
