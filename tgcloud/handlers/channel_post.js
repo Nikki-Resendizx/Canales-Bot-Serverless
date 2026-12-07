@@ -549,17 +549,12 @@ export default async function (post) {
           : 'enlace no disponible';
       const type = post.media_group_id ? 'álbum' : post.photo ? 'foto' : post.video ? 'vídeo' : post.document ? 'documento' : post.text ? 'texto/enlace' : 'publicación';
       try {
-        await api.sendMessage({
-          chat_id: Number(publicationTopic.chatId),
-          message_thread_id: Number(publicationTopic.messageThreadId),
-          text: [
-            '📣 NUEVA PUBLICACIÓN EN CANAL CONECTADO',
-            `Canal: ${post.chat.title ?? post.chat.username ?? sourceId}`,
-            `Tipo: ${type}`,
-            `Publicación: ${postLink}`,
-          ].join('\n'),
-          link_preview_options: { is_disabled: true },
-        });
+        await sendTopicNotification('publications', [
+          '📣 NUEVA PUBLICACIÓN EN CANAL CONECTADO',
+          \`Canal: \${post.chat.title ?? post.chat.username ?? sourceId}\`,
+          \`Tipo: \${type}\`,
+          \`Publicación: \${postLink}\`,
+        ].join('\n'), { link_preview_options: { is_disabled: true } });
       } catch (error) {
         console.log('No se pudo enviar el aviso al tema PUBLICACIONES', String(error));
       }
