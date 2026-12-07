@@ -1,4 +1,4 @@
-import { api, db } from 'sdk';
+import { db } from 'sdk';
 import { eq } from 'sdk/db';
 import { channels, joinRequests } from '../schema.js';
 import { sendTopicNotification } from '../lib/notifications.js';
