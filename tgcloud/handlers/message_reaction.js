@@ -1,6 +1,7 @@
 import { api, db } from 'sdk';
 import { eq } from 'sdk/db';
-import { notificationTopics, reactionReports } from '../schema.js';
+import { reactionReports } from '../schema.js';
+import { sendTopicNotification } from '../lib/notifications.js';
 
 const escapeHtml = (value) => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 
@@ -51,15 +52,8 @@ export default async function (update) {
     return;
   }
 
-  const reactionTopic = await db.select().from(notificationTopics)
-    .where(eq(notificationTopics.topicKey, 'reactions')).get();
-  if (!reactionTopic || !Number.isSafeInteger(Number(reactionTopic.chatId)) ||
-      !Number.isSafeInteger(Number(reactionTopic.messageThreadId)) ||
-      Number(reactionTopic.messageThreadId) <= 0 || Number(reactionTopic.chatId) === chatId) return;
-
   const timestamp = Date.now();
-  // Incluir el estado anterior/nuevo reduce colisiones si llegan varias actualizaciones en el mismo milisegundo.
-  const reportKey = `${chatId}:${messageId}:${user.id}:${timestamp}:${oldReaction}=>${newReaction}`;
+  const reportKey = \`\${chatId}:\${messageId}:\${user.id}:\${timestamp}:\${oldReaction}=>\${newReaction}\`;
 
   await db.insert(reactionReports).values({
     reportKey,
@@ -73,24 +67,17 @@ export default async function (update) {
   const displayName = [user.first_name, user.last_name]
     .filter((part) => typeof part === 'string' && part.trim())
     .join(' ') || 'Usuario';
-  const username = user.username ? `@${user.username}` : 'sin username';
+  const username = user.username ? \`@\${user.username}\` : 'sin username';
   const postLink = getPostLink(chat, messageId);
 
-  const publicationLink = postLink.startsWith('https://t.me/') ? '<a href="' + escapeHtml(postLink) + '">Abrir publicación</a>' : 'enlace no disponible';
-  await api.sendMessage({
-    chat_id: Number(reactionTopic.chatId),
-    message_thread_id: Number(reactionTopic.messageThreadId),
-    text: [
-      '<b>🔔 REACCIÓN ACTUALIZADA</b>',
-      `Canal: ${escapeHtml(chat.title ?? chat.username ?? chatId)}`,
-      `Publicación: ${publicationLink}`,
-      `Usuario: <a href="tg://user?id=${user.id}">${escapeHtml(displayName)}</a>`,
-      `Username: ${escapeHtml(username)}`,
-      `ID: ${user.id}`,
-      `Antes: ${escapeHtml(oldReaction)}`,
-      `Ahora: ${escapeHtml(newReaction)}`,
-    ].join('\n'),
-    parse_mode: 'HTML',
-    link_preview_options: { is_disabled: true },
-  });
+  await sendTopicNotification('reactions', [
+    '🔔 REACCIÓN ACTUALIZADA',
+    \`Canal: \${chat.title ?? chat.username ?? chatId}\`,
+    \`Publicación: \${postLink}\`,
+    \`Usuario: \${displayName}\`,
+    \`Username: \${username}\`,
+    \`ID: \${user.id}\`,
+    \`Antes: \${oldReaction}\`,
+    \`Ahora: \${newReaction}\`,
+  ].join('\n'));
 }
