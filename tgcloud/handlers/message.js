@@ -1152,10 +1152,6 @@ export default async function (message) {
     });
     return;
   }
-  if (text === '/help') {
-    await say(chatId, HELP, { reply_markup: { inline_keyboard: [[{ text: '⚙️ Abrir panel', callback_data: 'admin:open' }]] } });
-    return;
-  }
   if (text === '/admin') {
     if (!isPrivate || !(await isAdmin(userId))) {
       await say(chatId, '⛔ El panel solo está disponible para administradores autorizados en chat privado.');
@@ -1223,6 +1219,10 @@ export default async function (message) {
 
   const [earlyCommandRaw] = text.split(/\s+/);
   const earlyCommand = earlyCommandRaw.split('@')[0].toLowerCase();
+  if (earlyCommand === '/help') {
+    await say(chatId, HELP, { reply_markup: { inline_keyboard: [[{ text: '⚙️ Abrir panel', callback_data: 'admin:open' }]] } });
+    return;
+  }
   if (earlyCommand === '/setnotifications') {
     if (userId !== OWNER_ID) {
       await say(chatId, '⛔ Solo el propietario puede configurar el grupo central de notificaciones.');
