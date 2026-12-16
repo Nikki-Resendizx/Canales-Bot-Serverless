@@ -679,7 +679,7 @@ export default async function (message) {
   }
 
   const infoTemplatePrompt = String(message.reply_to_message?.text ?? '');
-  const infoTemplateMatch = infoTemplatePrompt.match(/\\[CBINFOTEMPLATE:(info|chatinfo)\\]/i);
+  const infoTemplateMatch = infoTemplatePrompt.match(/\[CBINFOTEMPLATE:(info|chatinfo)\]/i);
   if (infoTemplateMatch && isPrivate && await isAdmin(userId) && text && !text.startsWith('/')) {
     const key = infoTemplateMatch[1].toLowerCase();
     const textKey = 'info_template_' + key;
@@ -1220,7 +1220,18 @@ export default async function (message) {
   const [earlyCommandRaw] = text.split(/\s+/);
   const earlyCommand = earlyCommandRaw.split('@')[0].toLowerCase();
   if (earlyCommand === '/help') {
-    await say(chatId, HELP, { reply_markup: { inline_keyboard: [[{ text: '⚙️ Abrir panel', callback_data: 'admin:open' }]] } });
+    const chunks = [];
+    let chunk = '';
+    for (const line of HELP.split('\n')) {
+      if (chunk && chunk.length + 1 + line.length > 3500) { chunks.push(chunk); chunk = line; }
+      else chunk = chunk ? chunk + '\n' + line : line;
+    }
+    if (chunk) chunks.push(chunk);
+    for (let i = 0; i < chunks.length; i++) {
+      await say(chatId, chunks[i], i === chunks.length - 1
+        ? { reply_markup: { inline_keyboard: [[{ text: '⚙️ Abrir panel', callback_data: 'admin:open' }]] } }
+        : {});
+    }
     return;
   }
   if (earlyCommand === '/setnotifications') {

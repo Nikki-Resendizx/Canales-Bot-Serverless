@@ -9,6 +9,7 @@ import {
 import { defaultFilterConfig, mergeFilterConfigs } from '../lib/message_filters.js';
 
 const OWNER_ID = 8424447837;
+const escapeHtml = value => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 const NAV_DEFAULTS = {
   panel_title: '⚙️ PANEL DE ADMINISTRACIÓN',
   panel_description: 'Selecciona una sección:',
@@ -2456,13 +2457,11 @@ export default async function (query) {
     return;
   }
   if (section === 'channeladdmanual') {
-    await answer(query);
     await api.sendMessage({ chat_id: chatId, text: '[CBADDCHANNEL]\nEnvía el ID del canal y, opcionalmente, su nombre separados por |. Ejemplo: -1001234567890 | Mi canal. El bot debe ser administrador.', reply_markup: { force_reply: true, selective: true } });
     await renderPanel('➕ AÑADIR CANAL POR ID\n\nResponde al mensaje anterior con ID | NOMBRE. El bot verificará sus permisos antes de registrarlo.', [[{ text: await navText('back'), callback_data: 'admin:channels' }]]);
     return;
   }
   if (section === 'detectchannel') {
-    await answer(query);
     await api.sendMessage({ chat_id: chatId, text: '[CBDETECTCHANNEL]\nReenvía aquí una publicación del canal que quieres conectar. No necesitas escribir comandos.', reply_markup: { force_reply: true, selective: true } });
     await renderPanel('🔎 DETECTAR CANAL\n\nResponde al mensaje anterior reenviando una publicación del canal. El bot leerá su ID y comprobará que tiene permisos de administrador.', [[{ text: await navText('back'), callback_data: 'admin:channels' }]]);
     return;
