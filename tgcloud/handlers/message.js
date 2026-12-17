@@ -1425,8 +1425,18 @@ export default async function (message) {
         // envía en un mensaje aparte. Antes el recorte rompía el HTML,
         // Telegram rechazaba la foto entera y solo llegaba el texto.
         const caption = textInfo.length <= 1024 ? textInfo : textInfo.slice(0, 1000).replace(/<[^>]*$/, '').replace(/&[^;]*$/, '');
+        // El file_id de ChatPhoto no se puede reenviar como foto: hay que
+        // resolverlo con getFile y enviar el archivo resultante.
+        let photoSource = photoId;
         try {
-          await api.sendPhoto({ chat_id: chatId, photo: photoId, caption, parse_mode: 'HTML', reply_markup: { inline_keyboard: keyboard } });
+          const file = await api.getFile({ file_id: photoId });
+          photoSource = file?.file_url || file?.url || file?.file_path || photoId;
+          photoDiagnostic = 'getFile campos: ' + Object.keys(file || {}).join(',').slice(0, 150);
+        } catch (fileError) {
+          photoDiagnostic = 'getFile falló: ' + String(fileError?.message || fileError).slice(0, 150);
+        }
+        try {
+          await api.sendPhoto({ chat_id: chatId, photo: photoSource, caption, parse_mode: 'HTML', reply_markup: { inline_keyboard: keyboard } });
           sentWithPhoto = true;
           if (textInfo.length > 1024) {
             try { await api.sendMessage({ chat_id: chatId, text: textInfo, parse_mode: 'HTML' }); }
@@ -1436,10 +1446,10 @@ export default async function (message) {
           console.log('No se pudo enviar la foto de /chatinfo con caption HTML; reintentando sin formato', targetId, String(photoError));
           try {
             const plain = caption.replace(/<[^>]+>/g, '');
-            await api.sendPhoto({ chat_id: chatId, photo: photoId, caption: plain.slice(0, 1024), reply_markup: { inline_keyboard: keyboard } });
+            await api.sendPhoto({ chat_id: chatId, photo: photoSource, caption: plain.slice(0, 1024), reply_markup: { inline_keyboard: keyboard } });
             sentWithPhoto = true;
           } catch (plainError) {
-            photoDiagnostic = 'sendPhoto falló: ' + String(plainError?.message || plainError).slice(0, 200);
+            photoDiagnostic = (photoDiagnostic ? photoDiagnostic + ' | ' : '') + 'sendPhoto falló: ' + String(plainError?.message || plainError).slice(0, 200);
             console.log('No se pudo enviar la foto de /chatinfo; se enviará texto', targetId, String(plainError));
           }
         }
