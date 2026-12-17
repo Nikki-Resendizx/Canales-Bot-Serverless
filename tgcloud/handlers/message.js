@@ -1412,8 +1412,12 @@ export default async function (message) {
         [{ text: '👥 VER USUARIOS DETECTADOS', callback_data: 'lookup:members:' + targetId + ':0' }],
       ];
       // getChat devuelve ChatPhoto como objeto; sendPhoto solo acepta un file_id (string).
-      const rawPhotoId = target.photo?.big_file_id ?? target.photo?.small_file_id ?? null;
+      const photoField = target.photo;
+      const rawPhotoId = typeof photoField === 'string' ? photoField
+        : Array.isArray(photoField) ? (photoField.at(-1)?.file_id ?? photoField.at(-1)?.fileId ?? null)
+        : (photoField?.big_file_id ?? photoField?.bigFileId ?? photoField?.small_file_id ?? photoField?.smallFileId ?? photoField?.file_id ?? photoField?.fileId ?? null);
       const photoId = typeof rawPhotoId === 'string' && rawPhotoId.trim() ? rawPhotoId.trim() : null;
+      let photoDiagnostic = photoId ? '' : 'sin foto en getChat (campos: ' + Object.keys(target || {}).join(',').slice(0, 200) + ')';
       let sentWithPhoto = false;
       if (photoId) {
         // Recortar sin partir etiquetas HTML: si la plantilla no cabe en el
@@ -1435,12 +1439,14 @@ export default async function (message) {
             await api.sendPhoto({ chat_id: chatId, photo: photoId, caption: plain.slice(0, 1024), reply_markup: { inline_keyboard: keyboard } });
             sentWithPhoto = true;
           } catch (plainError) {
+            photoDiagnostic = 'sendPhoto falló: ' + String(plainError?.message || plainError).slice(0, 200);
             console.log('No se pudo enviar la foto de /chatinfo; se enviará texto', targetId, String(plainError));
           }
         }
       }
       if (!sentWithPhoto) {
         await api.sendMessage({ chat_id: chatId, text: textInfo, parse_mode: 'HTML', reply_markup: { inline_keyboard: keyboard } });
+        if (photoDiagnostic) await say(chatId, '🔎 Diagnóstico foto: ' + photoDiagnostic);
       }
       return;
     }
