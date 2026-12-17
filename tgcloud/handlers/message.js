@@ -1,4 +1,4 @@
-import { api, db } from 'sdk';
+import { api, db, InputFile } from 'sdk';
 import { eq } from 'sdk/db';
 import {
   admins, channels, channelSettings, globalBans, channelRoutes, joinRequests,
@@ -1429,11 +1429,11 @@ export default async function (message) {
         // resolverlo con getFile y enviar el archivo resultante.
         let photoSource = photoId;
         try {
-          const file = await api.getFile({ file_id: photoId });
-          photoSource = file?.file_url || file?.url || file?.file_path || photoId;
-          photoDiagnostic = 'getFile campos: ' + Object.keys(file || {}).join(',').slice(0, 150);
+          const bytes = await api.getFileContent(photoId);
+          photoSource = new InputFile(bytes, 'chat.jpg', 'image/jpeg');
+          photoDiagnostic = '';
         } catch (fileError) {
-          photoDiagnostic = 'getFile falló: ' + String(fileError?.message || fileError).slice(0, 150);
+          photoDiagnostic = 'descarga de foto falló: ' + String(fileError?.message || fileError).slice(0, 150);
         }
         try {
           await api.sendPhoto({ chat_id: chatId, photo: photoSource, caption, parse_mode: 'HTML', reply_markup: { inline_keyboard: keyboard } });
