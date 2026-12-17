@@ -1416,12 +1416,27 @@ export default async function (message) {
       const photoId = typeof rawPhotoId === 'string' && rawPhotoId.trim() ? rawPhotoId.trim() : null;
       let sentWithPhoto = false;
       if (photoId) {
+        // Recortar sin partir etiquetas HTML: si la plantilla no cabe en el
+        // caption (1024), la foto va con la parte que sí cabe y el resto se
+        // envía en un mensaje aparte. Antes el recorte rompía el HTML,
+        // Telegram rechazaba la foto entera y solo llegaba el texto.
+        const caption = textInfo.length <= 1024 ? textInfo : textInfo.slice(0, 1000).replace(/<[^>]*$/, '').replace(/&[^;]*$/, '');
         try {
-          await api.sendPhoto({ chat_id: chatId, photo: photoId, caption: textInfo.slice(0, 1024), parse_mode: 'HTML', reply_markup: { inline_keyboard: keyboard } });
+          await api.sendPhoto({ chat_id: chatId, photo: photoId, caption, parse_mode: 'HTML', reply_markup: { inline_keyboard: keyboard } });
           sentWithPhoto = true;
+          if (textInfo.length > 1024) {
+            try { await api.sendMessage({ chat_id: chatId, text: textInfo, parse_mode: 'HTML' }); }
+            catch (restError) { console.log('No se pudo enviar la ficha completa de /chatinfo', targetId, String(restError)); }
+          }
         } catch (photoError) {
-          // La foto es opcional: nunca debe impedir entregar la ficha y sus botones.
-          console.log('No se pudo enviar la foto de /chatinfo; se enviará texto', targetId, String(photoError));
+          console.log('No se pudo enviar la foto de /chatinfo con caption HTML; reintentando sin formato', targetId, String(photoError));
+          try {
+            const plain = caption.replace(/<[^>]+>/g, '');
+            await api.sendPhoto({ chat_id: chatId, photo: photoId, caption: plain.slice(0, 1024), reply_markup: { inline_keyboard: keyboard } });
+            sentWithPhoto = true;
+          } catch (plainError) {
+            console.log('No se pudo enviar la foto de /chatinfo; se enviará texto', targetId, String(plainError));
+          }
         }
       }
       if (!sentWithPhoto) {
