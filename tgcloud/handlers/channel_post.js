@@ -315,9 +315,14 @@ async function completeManualPublication(post, channelId) {
     .where(eq(templates.channelId, channelId)).all();
   // La plantilla específica prevalece; si no existe, la predeterminada es global
   // y completa automáticamente cualquier tipo de publicación del canal.
-  const template = templateRows.find(row => row.kind === kind)
-    ?? templateRows.find(row => row.kind === 'default')
-    ?? null;
+  const specificTemplate = templateRows.find(row => row.kind === kind) ?? null;
+  const defaultTemplate = templateRows.find(row => row.kind === 'default') ?? null;
+  // Una fila específica sin texto (p. ej. creada solo para guardar botones)
+  // no debe tapar la plantilla predeterminada del canal.
+  const template = (String(specificTemplate?.body ?? '').trim() ? specificTemplate : null)
+    ?? (String(defaultTemplate?.body ?? '').trim() ? defaultTemplate : null)
+    ?? specificTemplate
+    ?? defaultTemplate;
 
   // {vacio} is the highest-priority opt-out: no template, correction, hashtags, signature or buttons.
   if (/\{vacio\}/i.test(String(template?.body ?? ''))) return;
@@ -355,6 +360,19 @@ async function completeManualPublication(post, channelId) {
     canal: channelName,
   };
   if (descriptionSource) values.descripcion = applyTemplate(descriptionSource, { ...values, contenido: rawOriginal, texto: corrected, descripcion: rawOriginal });
+  if (format === 'MARKDOWN' || format === 'MARKDOWNV2') {
+    const escapeMarkdown = format === 'MARKDOWNV2'
+      ? value => String(value ?? '').replace(/([_*\[\]()~`>#+=|{}.!\-])/g, '\\$1')
+      : value => String(value ?? '').replace(/([_*`\[])/g, '\\$1');
+    values.contenido = escapeMarkdown(values.contenido);
+    values.texto = escapeMarkdown(values.texto);
+    values.titulo = escapeMarkdown(values.titulo);
+    values.descripcion = escapeMarkdown(values.descripcion);
+    values.hashtags = escapeMarkdown(values.hashtags);
+    values.firma = escapeMarkdown(values.firma);
+    values.canal = escapeMarkdown(values.canal);
+    values.fecha = escapeMarkdown(values.fecha);
+  }
   if (format === 'HTML') {
     values.enlace = escapeHtml(values.enlace);
     values.contenido = escapeHtml(values.contenido);
@@ -377,11 +395,13 @@ async function completeManualPublication(post, channelId) {
   }
 
   let buttons = [];
-  try {
-    const parsed = JSON.parse(template?.buttonsJson || '[]');
-    if (Array.isArray(parsed)) buttons = parsed;
-  } catch (error) {
-    console.log('Botones inválidos en plantilla del canal', channelId, kind, String(error));
+  for (const source of [specificTemplate, template]) {
+    try {
+      const parsed = JSON.parse(source?.buttonsJson || '[]');
+      if (Array.isArray(parsed) && parsed.length) { buttons = parsed; break; }
+    } catch (error) {
+      console.log('Botones inválidos en plantilla del canal', channelId, kind, String(error));
+    }
   }
 
   const isMedia = Boolean(post.photo || post.video || post.animation || post.document || post.audio || post.voice || post.video_note);
@@ -459,12 +479,35 @@ async function completeManualPublication(post, channelId) {
         : {}),
       ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
     };
+    const limit = isMedia ? 1024 : 4096;
     try {
+      if (output.length > limit) throw new Error('La plantilla supera el límite de Telegram (' + output.length + '/' + limit + ')');
       if (isMedia) await api.editMessageCaption(args);
       else await api.editMessageText(args);
       return;
     } catch (error) {
-      console.log('No se pudo aplicar la plantilla al mensaje manual', channelId, post.message_id, String(error));
+      console.log('No se pudo aplicar la plantilla con formato; se reintenta en texto plano', channelId, post.message_id, String(error));
+      // Respaldo: texto plano recortado al límite, para que la plantilla
+      // se aplique aunque el formato o la longitud hagan fallar la edición.
+      let plain = output;
+      if (format === 'HTML') {
+        plain = plain.replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '')
+          .replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&amp;', '&');
+      }
+      if (plain.length > limit) plain = plain.slice(0, limit - 1).trimEnd() + '…';
+      try {
+        const plainArgs = {
+          chat_id: channelId,
+          message_id: post.message_id,
+          [isMedia ? 'caption' : 'text']: plain,
+          ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+        };
+        if (isMedia) await api.editMessageCaption(plainArgs);
+        else await api.editMessageText(plainArgs);
+        return;
+      } catch (plainError) {
+        console.log('No se pudo aplicar la plantilla al mensaje manual', channelId, post.message_id, String(plainError));
+      }
     }
   }
 
@@ -549,14 +592,20 @@ export default async function (post) {
           : 'enlace no disponible';
       const type = post.media_group_id ? 'álbum' : post.photo ? 'foto' : post.video ? 'vídeo' : post.document ? 'documento' : post.text ? 'texto/enlace' : 'publicación';
       try {
-        await sendTopicNotification('publications', [
+        const notified = await sendTopicNotification('publications', [
           '📣 NUEVA PUBLICACIÓN EN CANAL CONECTADO',
           'Canal: ' + String(post.chat.title ?? post.chat.username ?? sourceId),
           'Tipo: ' + type,
           'Publicación: ' + postLink,
         ].join('\n'), { link_preview_options: { is_disabled: true } });
+        if (!notified) {
+          // Liberar la clave para que un reintento pueda avisar; si se
+          // conserva, este aviso se pierde para siempre.
+          await db.delete(postAlertKeys).where(eq(postAlertKeys.alertKey, alertKey)).run();
+        }
       } catch (error) {
         console.log('No se pudo enviar el aviso al tema PUBLICACIONES', String(error));
+        try { await db.delete(postAlertKeys).where(eq(postAlertKeys.alertKey, alertKey)).run(); } catch {}
       }
     }
   }

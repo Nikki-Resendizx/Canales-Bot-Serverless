@@ -61,11 +61,6 @@ async function pruneOldEvents(now) {
   }
 }
 
-function isMissingMessageError(error) {
-  return /message to edit not found|message not found|message_id_invalid|message can't be edited/i
-    .test(String(error?.description || error?.message || error));
-}
-
 async function sendImmediate(destination, text, extra = {}) {
   const payload = {
     chat_id: Number(destination.chatId),
@@ -85,6 +80,7 @@ async function sendAggregated(topicKey, destination, text, extra = {}) {
   const windowKey = makeWindowKey(topicKey, windowStart);
   const existing = await db.select().from(notificationState)
     .where(eq(notificationState.topicKey, topicKey)).get();
+  const previousUpdatedAt = Number(existing?.updatedAt || 0);
   const newWindow = !existing ||
     Number(existing.windowStart) !== windowStart ||
     Number(existing.chatId) !== Number(destination.chatId) ||
@@ -149,12 +145,11 @@ async function sendAggregated(topicKey, destination, text, extra = {}) {
       }), { minIntervalMs: 1000, maxRetries: 2 });
       return true;
     } catch (error) {
-      if (!isMissingMessageError(error)) {
-        console.log('No se pudo actualizar el resumen del tema', topicKey, String(error));
-        return false;
-      }
+      // Si el resumen no se puede editar, se publica uno nuevo abajo en
+      // vez de dejar el tema mudo el resto de la ventana.
+      console.log('No se pudo actualizar el resumen del tema; se publica uno nuevo', topicKey, String(error));
     }
-  } else if (!newWindow && now - Number(state?.updatedAt || 0) < 15000) {
+  } else if (!newWindow && previousUpdatedAt > 0 && now - previousUpdatedAt < 15000) {
     // Otra actualización puede estar enviando el primer mensaje de esta ventana.
     return true;
   }
@@ -168,7 +163,7 @@ async function sendAggregated(topicKey, destination, text, extra = {}) {
     }), { minIntervalMs: 1000, maxRetries: 2 });
 
     await db.update(notificationState).set({
-      messageId: Number(sent.result?.message_id || 0),
+      messageId: Number(sent.result?.message_id || sent.message_id || 0),
       updatedAt: Date.now(),
     }).where(eq(notificationState.topicKey, topicKey)).run();
 
@@ -191,6 +186,12 @@ async function sendAggregated(topicKey, destination, text, extra = {}) {
     return true;
   } catch (error) {
     console.log('No se pudo publicar el resumen del tema', topicKey, String(error));
+    // updatedAt en 0: el siguiente evento reintenta de inmediato en vez
+    // de esperar a que venza la ventana de 5 minutos.
+    try {
+      await db.update(notificationState).set({ messageId: 0, updatedAt: 0 })
+        .where(eq(notificationState.topicKey, topicKey)).run();
+    } catch {}
     return false;
   }
 }
