@@ -8,7 +8,7 @@ import {
 import { defaultFilterConfig, mergeFilterConfigs, evaluateFilters, filterFingerprint, isRepeatedContent, localDateKey } from '../lib/message_filters.js';
 import { parseForwardDelays, normalizeTextLineBreaks, sendWithFloodProtection } from '../lib/forwarding.js';
 import { sendTopicNotification } from '../lib/notifications.js';
-import { linkCerebro, mirrorToCerebro } from '../lib/cerebro.js';
+import { linkCerebro, unlinkCerebro, mirrorToCerebro } from '../lib/cerebro.js';
 
 const OWNER_ID = 8424447837;
 const now = () => Date.now();
@@ -416,6 +416,7 @@ export default async function (message) {
   const earlyCmd = typeof message.text === 'string'
     ? message.text.trim().split(/\s+/)[0].toLowerCase().replace(/@.*$/, '') : '';
   if (earlyCmd === '/vincularcerebro') { await linkCerebro(message, OWNER_ID); return; }
+  if (earlyCmd === '/desvincular_cerebro') { await unlinkCerebro(message, OWNER_ID); return; }
   if (await autoDeleteServiceMessage(message)) return;
   if (!message?.from) return;
   // Espejo a Control Bots no bloqueante: si falla, ni se nota; el registro,

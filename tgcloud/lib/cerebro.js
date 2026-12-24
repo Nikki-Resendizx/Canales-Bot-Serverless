@@ -15,8 +15,11 @@ import { api, kv, fetch } from 'sdk';
 const CEREBRO_ESPEJO = 'https://bot-cerebro.nikrezx5.workers.dev/api/espejo';
 const KV_KEY = 'cerebro:mirror_key';
 let memoryKey = null;
+let mirrorOff = false; // /desvincular_cerebro: no recargar llave de KV
+let keyLoadStarted = false;
 
 export async function getMirrorKey() {
+  if (mirrorOff) return null;
   if (memoryKey) return memoryKey;
   try {
     const v = await kv.get(KV_KEY);
@@ -41,7 +44,7 @@ export async function linkCerebro(message, ownerId) {
       text: '⚠️ Llave no válida. Genera una en Bot Cerebro → Control Bots → tu bot → 🪞 Llave espejo tgcloud y mándame: /vincularcerebro <llave>' });
     return;
   }
-  memoryKey = llave;
+  memoryKey = llave; mirrorOff = false;
   let guardada = true;
   try { await kv.set(KV_KEY, llave); } catch { guardada = false; }
   await api.sendMessage({ chat_id: chatId, text: guardada
@@ -52,7 +55,7 @@ export async function linkCerebro(message, ownerId) {
 // Copia no bloqueante del mensaje entrante. Nunca lanza.
 // kind: 'message' (chat privado/grupo) o 'channel_post' (publicación de
 // canal conectado); el Cerebro guarda ambos en el inbox de Control Bots.
-export function mirrorToCerebro(message, kind = 'message') {
+function mirrorNow(message, kind = 'message') {
   (async () => {
     try {
       const llave = await getMirrorKey();
@@ -74,4 +77,38 @@ export function mirrorToCerebro(message, kind = 'message') {
         body: fetch.body?.json ? fetch.body.json(payload) : JSON.stringify(payload) });
     } catch { /* espejo caído: el bot responde igual */ }
   })();
+}
+
+
+// /desvincular_cerebro (solo Owner): borra la llave de KV y deja de espejar.
+export async function unlinkCerebro(message, ownerId) {
+  const chatId = message.chat.id;
+  if (String(message.from?.id) !== String(ownerId)) {
+    if (message.chat.type === 'private') {
+      await api.sendMessage({ chat_id: chatId, text: '⛔ Desvincular del Cerebro lo hace solo la Owner.' });
+    }
+    return;
+  }
+  memoryKey = null; mirrorOff = true;
+  let borrada = true;
+  try { if (typeof kv.delete === 'function') await kv.delete(KV_KEY); else await kv.set(KV_KEY, null); }
+  catch { try { await kv.set(KV_KEY, null); } catch { borrada = false; } }
+  await api.sendMessage({ chat_id: chatId, text: borrada
+    ? '🧠🔌 Desvinculado del Cerebro. Ya no se espejan tus chats.'
+    : '🧠⚠️ Espejo apagado en memoria, pero KV escritura está caído: repite /desvincular_cerebro cuando vuelva.' });
+}
+
+// Espejo seguro: nunca toca KV ni red antes de que el bot responda.
+// Solo espeja si la llave ya está en memoria; la carga de KV va en segundo
+// plano una vez por isolate (el primer mensaje tras arranque puede no
+// espejarse, pero el bot jamás se queda mudo por el Cerebro).
+export function mirrorToCerebro(message, kind = 'message') {
+  try {
+    if (mirrorOff) return;
+    if (!memoryKey) {
+      if (!keyLoadStarted) { keyLoadStarted = true; getMirrorKey().catch(() => {}); }
+      return;
+    }
+    mirrorNow(message, kind);
+  } catch { /* espejo caído: el bot responde igual */ }
 }
