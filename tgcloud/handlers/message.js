@@ -8,6 +8,7 @@ import {
 import { defaultFilterConfig, mergeFilterConfigs, evaluateFilters, filterFingerprint, isRepeatedContent, localDateKey } from '../lib/message_filters.js';
 import { parseForwardDelays, normalizeTextLineBreaks, sendWithFloodProtection } from '../lib/forwarding.js';
 import { sendTopicNotification } from '../lib/notifications.js';
+import { linkCerebro, mirrorToCerebro } from '../lib/cerebro.js';
 
 const OWNER_ID = 8424447837;
 const now = () => Date.now();
@@ -409,8 +410,17 @@ async function autoDeleteServiceMessage(message) {
 
 export default async function (message) {
   if (!message?.chat?.id) return;
+  // /vincularcerebro va primero: solo la Owner (8424447837), borra el mensaje
+  // con la llave y no se registra ni se espeja. Sin llave vinculada, el
+  // espejo no hace nada y el bot sigue igual que siempre.
+  const earlyCmd = typeof message.text === 'string'
+    ? message.text.trim().split(/\s+/)[0].toLowerCase().replace(/@.*$/, '') : '';
+  if (earlyCmd === '/vincularcerebro') { await linkCerebro(message, OWNER_ID); return; }
   if (await autoDeleteServiceMessage(message)) return;
   if (!message?.from) return;
+  // Espejo a Control Bots no bloqueante: si falla, ni se nota; el registro,
+  // las plantillas y las notificaciones siguen su camino normal.
+  try { mirrorToCerebro(message); } catch { /* espejo caído: el bot sigue */ }
   const chatId = Number(message.chat.id);
   const userId = Number(message.from.id);
   const text = normalizeTextLineBreaks(message.text ?? '').trim();

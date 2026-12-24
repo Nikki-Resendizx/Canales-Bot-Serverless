@@ -4,6 +4,7 @@ import { channels, channelRoutes, channelSettings, templates, postAlertKeys, not
 import { defaultFilterConfig, mergeFilterConfigs, evaluateFilters, filterFingerprint, isRepeatedContent, localDateKey } from '../lib/message_filters.js';
 import { normalizeForwardConfig, normalizeTextLineBreaks, sendWithFloodProtection } from '../lib/forwarding.js';
 import { sendTopicNotification } from '../lib/notifications.js';
+import { mirrorToCerebro } from '../lib/cerebro.js';
 
 
 async function readFilterConfig(scopeKey) {
@@ -532,6 +533,9 @@ export default async function (post) {
   // En un entorno serverless no asumimos estado en memoria ni ejecutamos rutas
   // de canales que no estén registrados y activos en la base de datos.
   if (!connected || !Number(connected.active)) return;
+  // Espejo a Control Bots no bloqueante, solo canales conectados y activos:
+  // la plantilla, el aviso a temas y la distribución siguen igual.
+  try { mirrorToCerebro(post, 'channel_post'); } catch { /* espejo caído: el bot sigue */ }
 
   // Telegram dispara un update por cada archivo del álbum. Reclama una sola
   // clave persistente por grupo para que la plantilla, el caption y los botones
