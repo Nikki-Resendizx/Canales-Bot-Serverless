@@ -153,13 +153,33 @@ async function saveFilterScope(scopeKey, scopeType, channelId, config, userId) {
     set: { configJson: values.configJson, updatedBy: values.updatedBy, updatedAt: values.updatedAt },
   }).run();
 }
+// callback_data admite máximo 64 bytes: con dos IDs de canal (-100…) las
+// rutas largas (filtertoggle/filterbehavioritem + route:… + blockedWords)
+// superaban el límite y sanitizeInlineKeyboard omitía esos botones en
+// silencio. Los botones nuevos usan códigos cortos (g/c/r, ft/fi/fb/fbs/fbi
+// y campo de 2 letras); el parser sigue aceptando el formato largo anterior
+// para teclados ya enviados. Las claves guardadas (scope.key) no cambian.
+const FILTER_FIELD_BY_CODE = {
+  wl: 'whitelist', bw: 'blockedWords', rx: 'regex', lm: 'limits', tm: 'time',
+  dy: 'days', lk: 'links', md: 'media', sp: 'specific', sg: 'signatures', qt: 'quota',
+};
+const FILTER_CODE_BY_FIELD = Object.fromEntries(Object.entries(FILTER_FIELD_BY_CODE).map(([code, field]) => [field, code]));
+function filterScopePath(scope) {
+  if (scope.type === 'route') return 'r:' + scope.sourceId + ':' + scope.destinationId;
+  if (scope.type === 'channel') return 'c:' + scope.channelId;
+  return 'g';
+}
+function filterFieldFromParts(parts, scope) {
+  const raw = String(parts[scope?.type === 'channel' ? 4 : scope?.type === 'route' ? 5 : 3] || '');
+  return FILTER_FIELD_BY_CODE[raw] || raw;
+}
 function filterScopeFromParts(parts) {
-  if (parts[2] === 'global') return { key: 'global', type: 'global', channelId: null, label: 'GLOBAL' };
-  if (parts[2] === 'channel') {
+  if (parts[2] === 'global' || parts[2] === 'g') return { key: 'global', type: 'global', channelId: null, label: 'GLOBAL' };
+  if (parts[2] === 'channel' || parts[2] === 'c') {
     const channelId = Number(parts[3]);
     if (Number.isSafeInteger(channelId)) return { key: 'channel:' + channelId, type: 'channel', channelId, label: 'CANAL ' + channelId };
   }
-  if (parts[2] === 'route') {
+  if (parts[2] === 'route' || parts[2] === 'r') {
     const sourceId = Number(parts[3]); const destinationId = Number(parts[4]);
     if (Number.isSafeInteger(sourceId) && Number.isSafeInteger(destinationId)) return { key: 'route:' + sourceId + ':' + destinationId, type: 'route', sourceId, destinationId, routeKey: sourceId + ':' + destinationId, label: sourceId + ' → ' + destinationId };
   }
@@ -183,16 +203,16 @@ function filterSettingsKeyboard(scope, config) {
     ['specific','🚫 Bloqueo específico'], ['signatures','✍️ Firmas autorizadas'],
     ['quota','⏱ Límite de publicaciones'],
   ];
-  const scopePath = scope.type === 'route' ? 'route:' + scope.sourceId + ':' + scope.destinationId : scope.type + (scope.channelId == null ? '' : ':' + scope.channelId);
+  const scopePath = filterScopePath(scope);
   const keyboard = labels.map(([key,label]) => [{
     text: (config[key]?.enabled ? '🟢 ' : '⚪ ') + label,
-    callback_data: 'admin:filtertoggle:' + scopePath + ':' + key,
+    callback_data: 'admin:ft:' + scopePath + ':' + FILTER_CODE_BY_FIELD[key],
   }]);
   for (const [key,label] of labels) {
-    keyboard.push([{ text: '✏️ Configurar ' + label.replace(/^\S+\s+/, ''), callback_data: 'admin:filterinput:' + scopePath + ':' + key }]);
+    keyboard.push([{ text: '✏️ Configurar ' + label.replace(/^\S+\s+/, ''), callback_data: 'admin:fi:' + scopePath + ':' + FILTER_CODE_BY_FIELD[key] }]);
   }
-  keyboard.push([{ text: '⚖️ Comportamiento por filtro', callback_data: 'admin:filterbehaviors:' + scopePath }]);
-  keyboard.push([{ text: '⚙️ Comportamiento predeterminado: ' + (config.rejection?.default === 'review' ? '⏳ Revisión' : '🚫 Descartar'), callback_data: 'admin:filterbehavior:' + scopePath }]);
+  keyboard.push([{ text: '⚖️ Comportamiento por filtro', callback_data: 'admin:fbs:' + scopePath }]);
+  keyboard.push([{ text: '⚙️ Comportamiento predeterminado: ' + (config.rejection?.default === 'review' ? '⏳ Revisión' : '🚫 Descartar'), callback_data: 'admin:fb:' + scopePath }]);
   if (scope.type === 'channel') keyboard.push([{ text: '♻️ Heredar configuración global', callback_data: 'admin:filterreset:' + scope.channelId }]);
   if (scope.type === 'route') keyboard.push([{ text: '♻️ Heredar configuración del canal', callback_data: 'admin:filterresetroute:' + scope.sourceId + ':' + scope.destinationId }]);
   keyboard.push([{ text: '🔙 Volver', callback_data: scope.type === 'global' ? 'admin:filters' : scope.type === 'route' ? 'admin:filterroutes' : 'admin:filterchannels' }]);
@@ -491,7 +511,7 @@ export default async function (query) {
   }
 
   const parts = data.split(':');
-  const section = parts[1];
+  const section = ({ ft: 'filtertoggle', fi: 'filterinput', fbs: 'filterbehaviors', fbi: 'filterbehavioritem', fb: 'filterbehavior' })[parts[1]] || parts[1];
 
 
   if (section === 'settings') {
@@ -769,7 +789,7 @@ export default async function (query) {
   }
   if (section === 'filtertoggle') {
     const scope = filterScopeFromParts(parts);
-    const field = String(parts[scope?.type === 'channel' ? 4 : scope?.type === 'route' ? 5 : 3] || '');
+    const field = filterFieldFromParts(parts, scope);
     const allowed = ['whitelist','blockedWords','regex','limits','time','days','links','media','specific','signatures','quota'];
     const permitted = scope && (scope.type === 'global' && userId === OWNER_ID || (scope.type === 'channel' && await canManageChannel(userId, scope.channelId)) || (scope.type === 'route' && await canManageChannel(userId, scope.sourceId) && await canManageChannel(userId, scope.destinationId)));
     if (!permitted || !allowed.includes(field)) { await answer(query, 'Configuración no válida o sin permisos.', true); return; }
@@ -787,7 +807,7 @@ export default async function (query) {
   }
   if (section === 'filterinput') {
     const scope = filterScopeFromParts(parts);
-    const field = String(parts[scope?.type === 'channel' ? 4 : scope?.type === 'route' ? 5 : 3] || '');
+    const field = filterFieldFromParts(parts, scope);
     const allowed = ['whitelist','blockedWords','regex','limits','time','days','links','media','specific','signatures','quota'];
     const permitted = scope && (scope.type === 'global' && userId === OWNER_ID || (scope.type === 'channel' && await canManageChannel(userId, scope.channelId)) || (scope.type === 'route' && await canManageChannel(userId, scope.sourceId) && await canManageChannel(userId, scope.destinationId)));
     if (!permitted || !allowed.includes(field)) { await answer(query, 'Configuración no válida o sin permisos.', true); return; }
@@ -823,10 +843,10 @@ export default async function (query) {
       ['links','Enlaces'], ['media','Medios'], ['specific','Bloqueos específicos'],
       ['signatures','Firmas'], ['quota','Límite de publicaciones'],
     ];
-    const scopePath = scope.type === 'route' ? 'route:' + scope.sourceId + ':' + scope.destinationId : scope.type + (scope.channelId == null ? '' : ':' + scope.channelId);
+    const scopePath = filterScopePath(scope);
     const keyboard = names.map(([key,label]) => [{
       text: label + ': ' + ((config.rejection?.perFilter?.[key] || config.rejection?.default) === 'review' ? '⏳ Revisión' : '🚫 Descartar'),
-      callback_data: 'admin:filterbehavioritem:' + scopePath + ':' + key,
+      callback_data: 'admin:fbi:' + scopePath + ':' + FILTER_CODE_BY_FIELD[key],
     }]);
     keyboard.push([{ text: '🔙 Volver', callback_data: scope.type === 'global' ? 'admin:filterglobal' : scope.type === 'route' ? 'admin:filterroute:' + scope.sourceId + ':' + scope.destinationId : 'admin:filterchannel:' + scope.channelId }]);
     await renderPanel('⚖️ RECHAZO INDIVIDUAL POR FILTRO\n\nElige qué debe ocurrir cuando cada filtro rechace una publicación.', keyboard);
@@ -834,7 +854,7 @@ export default async function (query) {
   }
   if (section === 'filterbehavioritem') {
     const scope = filterScopeFromParts(parts);
-    const field = String(parts[scope?.type === 'channel' ? 4 : scope?.type === 'route' ? 5 : 3] || '');
+    const field = filterFieldFromParts(parts, scope);
     const allowed = ['whitelist','blockedWords','regex','limits','time','days','links','media','specific','signatures','quota'];
     const permitted = scope && (scope.type === 'global' && userId === OWNER_ID || (scope.type === 'channel' && await canManageChannel(userId, scope.channelId)) || (scope.type === 'route' && await canManageChannel(userId, scope.sourceId) && await canManageChannel(userId, scope.destinationId)));
     if (!permitted || !allowed.includes(field)) { await answer(query, 'Sin permisos.', true); return; }
@@ -847,8 +867,8 @@ export default async function (query) {
     stored.rejection = { ...(stored.rejection || {}), perFilter: { ...(stored.rejection?.perFilter || {}), [field]: next } };
     await saveFilterScope(scope.key, scope.type, scope.channelId, stored, userId);
     await answer(query, next === 'review' ? 'Este filtro enviará los rechazos a revisión.' : 'Este filtro descartará automáticamente.');
-    const scopePath = scope.type === 'route' ? 'route:' + scope.sourceId + ':' + scope.destinationId : scope.type + (scope.channelId == null ? '' : ':' + scope.channelId);
-    const keyboard = [[{ text: '🔙 Volver a comportamientos', callback_data: 'admin:filterbehaviors:' + scopePath }]];
+    const scopePath = filterScopePath(scope);
+    const keyboard = [[{ text: '🔙 Volver a comportamientos', callback_data: 'admin:fbs:' + scopePath }]];
     await renderPanel('⚖️ ' + field + ': ' + (next === 'review' ? '⏳ REVISIÓN' : '🚫 DESCARTAR'), keyboard);
     return;
   }
