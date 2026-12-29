@@ -66,14 +66,45 @@ async function canManageChannel(userId, channelId) {
     return false;
   }
 }
+async function mapBatches(items, size, fn) {
+  const out = [];
+  for (let i = 0; i < items.length; i += size) {
+    out.push(...await Promise.all(items.slice(i, i + size).map(fn)));
+  }
+  return out;
+}
 async function managedChannels(userId) {
   if (!(await isAdmin(userId))) return [];
   const rows = await db.select().from(channels).all();
-  const visible = [];
-  for (const channel of rows) {
-    if (await canManageChannel(userId, channel.chatId)) visible.push(channel);
-  }
-  return visible;
+  // Antes: isAdmin + lectura DB + getChatMember secuenciales por canal
+  // (30 canales = ~90 viajes antes de responder; el handler vencía en
+  // silencio en /globalban, /blacklist_add e /info). Ahora el permiso del
+  // actor se verifica una vez por canal y en tandas paralelas acotadas.
+  const checks = await mapBatches(rows, 6, async channel => {
+    try {
+      const member = await api.getChatMember({ chat_id: Number(channel.chatId), user_id: Number(userId) });
+      return member?.status === 'creator' || member?.status === 'administrator' ? channel : null;
+    } catch (error) {
+      console.log('No se pudo verificar si el administrador gestiona el canal', Number(userId), Number(channel.chatId), String(error));
+      return null;
+    }
+  });
+  return checks.filter(Boolean);
+}
+async function applyGlobalBan(rows, targetId, ban) {
+  // rows ya viene de managedChannels: el actor ya es admin ahí, no se
+  // vuelve a consultar getChatMember por canal.
+  const results = await mapBatches(rows, 6, async channel => {
+    try {
+      if (ban) await api.banChatMember({ chat_id: channel.chatId, user_id: targetId, revoke_messages: true });
+      else await api.unbanChatMember({ chat_id: channel.chatId, user_id: targetId, only_if_banned: true });
+      return 1;
+    } catch (error) {
+      console.log('No se pudo aplicar ' + (ban ? 'baneo' : 'desbaneo') + ' global en', channel.chatId, String(error));
+      return 0;
+    }
+  });
+  return results.reduce((a, b) => a + b, 0);
 }
 async function say(chatId, text, extra = {}) {
   return api.sendMessage({ chat_id: chatId, text: normalizeTextLineBreaks(text), ...extra });
@@ -567,31 +598,17 @@ export default async function (message) {
       const reason = rest.join(' ') || 'Sin motivo especificado';
       await db.insert(globalBans).values({ userId: targetId, username, reason, bannedBy: userId, createdAt: now() })
         .onConflictDoUpdate({ target: globalBans.userId, set: { username, reason, bannedBy: userId, createdAt: now() } }).run();
+      await say(chatId, '⏳ Usuario guardado en blacklist. Aplicando baneo en tus canales…');
       const rows = await managedChannels(userId);
-      let count = 0;
-      for (const channel of rows) {
-        try {
-          const actor = await api.getChatMember({ chat_id: channel.chatId, user_id: userId });
-          if (!['creator','administrator'].includes(actor.status)) continue;
-          await api.banChatMember({ chat_id: channel.chatId, user_id: targetId, revoke_messages: true });
-          count++;
-        } catch (error) { console.log('No se pudo aplicar blacklist desde el panel', channel.chatId, String(error)); }
-      }
+      const count = await applyGlobalBan(rows, targetId, true);
       await say(chatId, '🚫 Usuario añadido a la blacklist. Baneos aplicados en ' + count + '/' + rows.length + ' canales administrados.');
       await sendTopicNotification('blacklist', ['🚫 USUARIO AÑADIDO A LA BLACKLIST', 'ID: ' + targetId, 'Usuario: ' + (username ? '@' + username : 'No disponible'), 'Motivo: ' + reason, 'Baneos aplicados: ' + count + '/' + rows.length, 'Administrador: ' + userId].join('\n'));
       await sendTopicNotification('id_matches', '🆔 ID REGISTRADO EN BLACKLIST\nID: ' + targetId + '\nMotivo: ' + reason);
     } else {
       await db.delete(globalBans).where(eq(globalBans.userId, targetId)).run();
+      await say(chatId, '⏳ Usuario retirado de la blacklist. Solicitando desbaneo en tus canales…');
       const rows = await managedChannels(userId);
-      let count = 0;
-      for (const channel of rows) {
-        try {
-          const actor = await api.getChatMember({ chat_id: channel.chatId, user_id: userId });
-          if (!['creator','administrator'].includes(actor.status)) continue;
-          await api.unbanChatMember({ chat_id: channel.chatId, user_id: targetId, only_if_banned: true });
-          count++;
-        } catch (error) { console.log('No se pudo aplicar desbaneo desde el panel', channel.chatId, String(error)); }
-      }
+      const count = await applyGlobalBan(rows, targetId, false);
       await say(chatId, '✅ Usuario eliminado de la blacklist. Desbaneos solicitados en ' + count + '/' + rows.length + ' canales administrados.');
       await sendTopicNotification('blacklist', ['♻️ USUARIO RETIRADO DE LA BLACKLIST', 'ID: ' + targetId, 'Desbaneos solicitados: ' + count + '/' + rows.length, 'Administrador: ' + userId].join('\n'));
     }
@@ -1344,17 +1361,17 @@ export default async function (message) {
         if (!known) return void await say(chatId, '⚠️ Telegram no permite consultar ese perfil. El usuario debe haber interactuado con el bot o estar registrado previamente.');
         console.log('No se pudo obtener el perfil de usuario', targetId, String(error));
       }
+      await say(chatId, '⏳ Consultando información del usuario en tus canales…');
       const ban = await db.select().from(globalBans).where(eq(globalBans.userId, targetId)).get();
       const [requests, channelRows] = await Promise.all([db.select().from(joinRequests).all(), db.select().from(channels).all()]);
-      const memberships = [];
-      for (const channel of channelRows) {
+      const membershipChecks = await mapBatches(channelRows, 6, async channel => {
         try {
           const member = await api.getChatMember({ chat_id: Number(channel.chatId), user_id: targetId });
-          if (['creator','administrator','member','restricted'].includes(String(member?.status))) {
-            memberships.push('• ' + escapeHtml(channel.title || channel.chatId) + ' (' + channel.chatId + ') — miembro');
-          }
-        } catch {}
-      }
+          return ['creator','administrator','member','restricted'].includes(String(member?.status))
+            ? '• ' + escapeHtml(channel.title || channel.chatId) + ' (' + channel.chatId + ') — miembro' : null;
+        } catch { return null; }
+      });
+      const memberships = membershipChecks.filter(Boolean);
       const pending = requests.filter(row => Number(row.userId) === targetId && row.status === 'pending');
       const name = [profile?.first_name, profile?.last_name].filter(Boolean).join(' ') || known?.displayName || 'No disponible';
       const username = profile?.username || known?.username || '';
@@ -1381,11 +1398,16 @@ export default async function (message) {
         const photos = await api.getUserProfilePhotos({ user_id: targetId, limit: 1 });
         photoId = photos?.photos?.[0]?.at(-1)?.file_id || '';
       } catch (error) { console.log('No se pudo obtener foto de perfil', targetId, String(error)); }
-      if (photoId) {
-        await api.sendPhoto({ chat_id: chatId, photo: photoId, caption: renderedInfo.slice(0, 1024), parse_mode: 'HTML' });
-        if (renderedInfo.length > 1024) await api.sendMessage({ chat_id: chatId, text: renderedInfo.slice(1024), parse_mode: 'HTML' });
-      } else {
-        await api.sendMessage({ chat_id: chatId, text: renderedInfo, parse_mode: 'HTML' });
+      try {
+        if (photoId) {
+          await api.sendPhoto({ chat_id: chatId, photo: photoId, caption: renderedInfo.slice(0, 1024), parse_mode: 'HTML' });
+          if (renderedInfo.length > 1024) await api.sendMessage({ chat_id: chatId, text: renderedInfo, parse_mode: 'HTML' });
+        } else {
+          await api.sendMessage({ chat_id: chatId, text: renderedInfo.slice(0, 4096), parse_mode: 'HTML' });
+        }
+      } catch (sendError) {
+        console.log('No se pudo enviar /info con foto/HTML; reintentando texto plano', targetId, String(sendError));
+        await say(chatId, renderedInfo.replace(/<[^>]+>/g, '').slice(0, 4096));
       }
       return;
     }
@@ -1589,20 +1611,12 @@ export default async function (message) {
         }
       }
       if (!Number.isSafeInteger(id) || id <= 0) return void await say(chatId, 'Uso: /blacklist_add ID|@username [motivo]. Para usar @username, el usuario debe haber interactuado con el bot o aparecer en un evento que el bot haya recibido.');
+      if (id === OWNER_ID || await isAdmin(id)) return void await say(chatId, '⛔ No se puede añadir al propietario ni a un administrador a la blacklist global.');
       await db.insert(globalBans).values({ userId: id, username, reason, bannedBy: userId, createdAt: now() })
         .onConflictDoUpdate({ target: globalBans.userId, set: { username, reason, bannedBy: userId, createdAt: now() } }).run();
+      await say(chatId, '⏳ Usuario guardado en blacklist. Aplicando baneo en tus canales…');
       const rows = await managedChannels(userId);
-      let bannedCount = 0;
-      for (const channel of rows) {
-        try {
-          const actor = await api.getChatMember({ chat_id: channel.chatId, user_id: userId });
-          if (!['creator', 'administrator'].includes(actor.status)) continue;
-          await api.banChatMember({ chat_id: channel.chatId, user_id: id, revoke_messages: true });
-          bannedCount += 1;
-        } catch (error) {
-          console.log('No se pudo aplicar baneo global en', channel.chatId, String(error));
-        }
-      }
+      const bannedCount = await applyGlobalBan(rows, id, true);
       await say(chatId, `🚫 Usuario ${id}${username ? ' (@' + username + ')' : ''} añadido a la blacklist. Baneo aplicado en ${bannedCount}/${rows.length} chats conectados; también se bloqueará si intenta entrar de nuevo donde el bot tenga permisos.`);
       await sendTopicNotification('blacklist', ['🚫 USUARIO AÑADIDO A LA BLACKLIST', 'ID: ' + id, 'Usuario: ' + (username ? '@' + username : 'Sin username'), 'Motivo: ' + reason, 'Baneos aplicados: ' + bannedCount + '/' + rows.length, 'Administrador: ' + userId].join('\n'));
       await sendTopicNotification('id_matches', '🆔 ID REGISTRADO EN BLACKLIST\nID: ' + id + '\nMotivo: ' + reason);
@@ -1617,25 +1631,17 @@ export default async function (message) {
       }
       if (!Number.isSafeInteger(id) || id <= 0) return void await say(chatId, 'Uso: /blacklist_remove ID|@username');
       await db.delete(globalBans).where(eq(globalBans.userId, id)).run();
+      await say(chatId, '⏳ Usuario retirado de la blacklist. Solicitando desbaneo en tus canales…');
       const rows = await managedChannels(userId);
-      let unbannedCount = 0;
-      for (const channel of rows) {
-        try {
-          const actor = await api.getChatMember({ chat_id: channel.chatId, user_id: userId });
-          if (!['creator', 'administrator'].includes(actor.status)) continue;
-          await api.unbanChatMember({ chat_id: channel.chatId, user_id: id, only_if_banned: true });
-          unbannedCount += 1;
-        } catch (error) {
-          console.log('No se pudo aplicar desbaneo global en', channel.chatId, String(error));
-        }
-      }
+      const unbannedCount = await applyGlobalBan(rows, id, false);
       await say(chatId, `✅ Usuario ${id} eliminado de la blacklist; desbaneo solicitado en ${unbannedCount}/${rows.length} chats conectados.`);
       await sendTopicNotification('blacklist', '♻️ USUARIO RETIRADO DE LA BLACKLIST\nID: ' + id + '\nAdministrador: ' + userId);
       return;
     }
     if (command === '/blacklist') {
       const rows = await db.select().from(globalBans).all();
-      await say(chatId, rows.length ? '🚫 BLACKLIST GLOBAL\n' + rows.map(b => `• ${b.userId} ${b.username ? '@' + b.username : ''} — ${b.reason}`).join('\n') : 'La blacklist está vacía.');
+      const listText = rows.length ? '🚫 BLACKLIST GLOBAL (' + rows.length + ')\n' + rows.map(b => `• ${b.userId} ${b.username ? '@' + b.username : ''} — ${b.reason}`).join('\n') : 'La blacklist está vacía.';
+      await say(chatId, listText.length > 4096 ? listText.slice(0, 4050) + '\n… lista recortada.' : listText);
       return;
     }
     if (command === '/list_create') {
@@ -2103,7 +2109,7 @@ export default async function (message) {
     await say(chatId, 'Comando no reconocido. Usa /help.');
   } catch (error) {
     console.log('Error en comando administrativo', command, String(error));
+    try { await say(chatId, '⚠️ No se pudo completar ' + command + '. Error: ' + String(error?.message || error).slice(0, 300)); } catch {}
     await sendTopicNotification('errors', '⚠️ ERROR EN COMANDO ADMINISTRATIVO\nComando: ' + command + '\nUsuario: ' + userId + '\nError: ' + String(error));
-    await say(chatId, '⚠️ No se pudo completar la acción. Revisa el ID, el esquema migrado y los permisos del bot.');
   }
 }
