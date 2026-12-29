@@ -67,14 +67,24 @@ async function canManageChannel(userId, channelId) {
     return false;
   }
 }
+// Permisos de varios canales en paralelo acotado (lotes de 8), deduplicados.
+// Antes era secuencial: con ~30 canales el panel tardaba tanto que el botón
+// parecía muerto, igual que pasaba con /info y /globalban.
+async function canManageMany(userId, chatIds) {
+  const unique = [...new Set((chatIds || []).map(Number).filter(Number.isSafeInteger))];
+  const result = new Map();
+  for (let i = 0; i < unique.length; i += 8) {
+    const batch = unique.slice(i, i + 8);
+    const checks = await Promise.all(batch.map(id => canManageChannel(userId, id).catch(() => false)));
+    batch.forEach((id, j) => result.set(id, checks[j]));
+  }
+  return result;
+}
 async function managedChannels(userId) {
   if (!(await isAdmin(userId))) return [];
   const rows = await db.select().from(channels).all();
-  const visible = [];
-  for (const channel of rows) {
-    if (await canManageChannel(userId, channel.chatId)) visible.push(channel);
-  }
-  return visible;
+  const allowed = await canManageMany(userId, rows.map(row => row.chatId));
+  return rows.filter(row => allowed.get(Number(row.chatId)));
 }
 async function ensureChannelSettings(channelId) {
   let row = await db.select().from(channelSettings).where(eq(channelSettings.channelId, Number(channelId))).get();
@@ -284,7 +294,14 @@ export default async function (query) {
   const userId = Number(query.from?.id);
   const message = query.message;
   const chatId = Number(message?.chat?.id);
-  const renderPanel = async (text, keyboard = null) => sendPanel(chatId, text, keyboard || await buildMainMenu(), message?.message_id);
+  // Responder el callback al pintar el panel: varias secciones (settings,
+  // filters, buttons, filterlogs…) editaban el mensaje sin answerCallbackQuery
+  // y el botón quedaba girando. Si la sección ya respondió con un aviso,
+  // este segundo intento falla y se ignora.
+  const renderPanel = async (text, keyboard = null) => {
+    await answer(query).catch(() => {});
+    return sendPanel(chatId, text, keyboard || await buildMainMenu(), message?.message_id);
+  };
 
   if (data.startsWith('lookup:')) {
     if (!userId || !Number.isSafeInteger(chatId) || !(await isAdmin(userId))) {
@@ -713,8 +730,8 @@ export default async function (query) {
   }
   if (section === 'filterlogs') {
     const allRows = (await db.select().from(filterRejections).all()).sort((a, b) => Number(b.createdAt) - Number(a.createdAt)).slice(0, 100);
-    const visibleRows = [];
-    for (const row of allRows) if (await canManageChannel(userId, Number(row.sourceChatId))) visibleRows.push(row);
+    const allowedSources = await canManageMany(userId, allRows.map(row => row.sourceChatId));
+    const visibleRows = allRows.filter(row => allowedSources.get(Number(row.sourceChatId)));
     const rows = visibleRows.slice(0, 20);
     const report = rows.length ? rows.map(row =>
       (row.status === 'pending' ? '⏳ PENDIENTE' : row.status === 'approved' ? '✅ APROBADA' : '🚫 DESCARTADA') +
@@ -725,7 +742,7 @@ export default async function (query) {
     const safeReport = report.slice(0, 3500);
     const keyboard = [];
     for (const row of rows.filter(item => item.status === 'pending')) {
-      if (!(await canManageChannel(userId, Number(row.sourceChatId)))) continue;
+      if (!allowedSources.get(Number(row.sourceChatId))) continue;
       keyboard.push([
         { text: '✅ Aprobar ' + row.rejectionKey, callback_data: 'admin:filterreview:approve:' + row.rejectionKey },
         { text: '🗑️ Descartar', callback_data: 'admin:filterreview:discard:' + row.rejectionKey },
@@ -738,10 +755,11 @@ export default async function (query) {
   }
   if (section === 'filterroutes') {
     const routes = await db.select().from(channelRoutes).all();
-    const visible = [];
-    for (const route of routes) {
-      if (await canManageChannel(userId, Number(route.sourceChatId)) && await canManageChannel(userId, Number(route.destinationChatId))) visible.push(route);
-    }
+    const allowedRouteChats = await canManageMany(userId,
+      routes.flatMap(route => [route.sourceChatId, route.destinationChatId]));
+    const visible = routes.filter(route =>
+      allowedRouteChats.get(Number(route.sourceChatId)) &&
+      allowedRouteChats.get(Number(route.destinationChatId)));
     const keyboard = visible.map(route => [{
       text: Number(route.sourceChatId) + ' → ' + Number(route.destinationChatId),
       callback_data: 'admin:filterroute:' + route.sourceChatId + ':' + route.destinationChatId,
