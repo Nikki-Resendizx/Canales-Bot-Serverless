@@ -13,10 +13,14 @@ const HTML_TAGS = {
   blockquote: 'blockquote',
 };
 
+const safeCodePoint = (code, raw) =>
+  Number.isInteger(code) && code >= 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff)
+    ? String.fromCodePoint(code) : raw;
+
 function decodeHtmlEntities(value) {
   return String(value ?? '')
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(Number(dec)))
+    .replace(/&#x([0-9a-f]+);/gi, (raw, hex) => safeCodePoint(parseInt(hex, 16), raw))
+    .replace(/&#(\d+);/g, (raw, dec) => safeCodePoint(Number(dec), raw))
     .replaceAll('&lt;', '<').replaceAll('&gt;', '>')
     .replaceAll('&quot;', '"').replaceAll('&#39;', "'")
     .replaceAll('&amp;', '&');
@@ -182,7 +186,10 @@ export function renderAutoFormat(source, replacements = {}) {
     if (input[i] === '`') { open('md:code', 'code'); i += 1; continue; }
 
     // Enlace Markdown [texto](url) — el texto puede llevar más formato.
-    if (input[i] === '[') { open('md:link', 'text_link', { url: '' }); i += 1; continue; }
+    // Un [ sin ](url) después es texto normal ([1], [nota]) y se conserva.
+    if (input[i] === '[' && /^\[[^\]\n]*\]\([^)\s]+\)/.test(rest)) {
+      open('md:link', 'text_link', { url: '' }); i += 1; continue;
+    }
     if (rest.startsWith('](') && isOpen('md:link')) {
       const end = input.indexOf(')', i + 2);
       if (end > i + 2) {

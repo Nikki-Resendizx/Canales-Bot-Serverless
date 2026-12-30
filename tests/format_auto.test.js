@@ -33,3 +33,11 @@ test('AUTO no rompe snake_case ni marcadores sin cierre', () => {
   assert.equal(result.text, 'hola_mundo y * suelto');
   assert.equal(result.entities.length, 0);
 });
+
+test('AUTO no truena con entidad numérica inválida ni come corchetes sueltos', () => {
+  const bad = renderAutoFormat('a &#x110000; b &#99999999;');
+  assert.equal(bad.text, 'a &#x110000; b &#99999999;');
+  const brackets = renderAutoFormat('ver [1] y [nota] suelta, [enlace](https://t.me/x)');
+  assert.equal(brackets.text, 'ver [1] y [nota] suelta, enlace');
+  assert.deepEqual(brackets.entities.map(e => e.type), ['text_link']);
+});
