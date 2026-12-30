@@ -5,6 +5,7 @@ import { defaultFilterConfig, mergeFilterConfigs, evaluateFilters, filterFingerp
 import { normalizeForwardConfig, normalizeTextLineBreaks, sendWithFloodProtection } from '../lib/forwarding.js';
 import { sendTopicNotification } from '../lib/notifications.js';
 import { mirrorToCerebro } from '../lib/cerebro.js';
+import { renderAutoFormat, autoIsRichMessage } from '../lib/format_auto.js';
 
 
 async function readFilterConfig(scopeKey) {
@@ -281,10 +282,9 @@ function resolveFormat(format, body = '') {
       return 'RICH_MESSAGE';
     }
   } catch {}
-  if (/<\/?(?:b|i|u|s|strong|em|a|code|pre|tg-spoiler)\b/i.test(source)) return 'HTML';
-  if (source.includes('\\_') || source.includes('\\.') || source.includes('\\!') || source.includes('\\-')) return 'MARKDOWNV2';
-  if (/\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|_[^_]+_|\*[^*]+\*/.test(source)) return 'MARKDOWN';
-  return 'OFF';
+  // AUTO ya no elige un solo formato: mezcla HTML + Markdown/MarkdownV2
+  // y blockquote contraído en entities simultáneas (lib/format_auto.js).
+  return 'AUTO';
 }
 
 function parseMode(format) {
@@ -385,15 +385,55 @@ async function completeManualPublication(post, channelId) {
     values.canal = escapeHtml(values.canal);
   }
 
-  let output = template?.body ? applyTemplate(template.body, values) : corrected;
-  if (!output && settings?.missingDataText) output = applyTemplate(settings.missingDataText, values);
+  const originalEntities = (Array.isArray(post.caption_entities) ? post.caption_entities : post.entities) ?? [];
+  const clippedEntities = limit => originalEntities.filter(entity => entity.offset + entity.length <= limit);
+  let rendered;
+  if (format === 'AUTO' && template?.body) {
+    const autoValues = {
+      ...values,
+      firma: renderAutoFormat(values.firma),
+      contenido: { text: rawOriginal, entities: originalEntities },
+      texto: { text: corrected, entities: corrected === rawOriginal ? originalEntities : [] },
+      titulo: { text: values.titulo, entities: clippedEntities(values.titulo.length) },
+      descripcion: descriptionSource
+        ? renderAutoFormat(descriptionSource, {
+            ...values,
+            contenido: { text: rawOriginal, entities: originalEntities },
+            texto: { text: corrected, entities: corrected === rawOriginal ? originalEntities : [] },
+            descripcion: { text: rawOriginal, entities: originalEntities },
+          })
+        : { text: rawOriginal, entities: originalEntities },
+    };
+    rendered = renderAutoFormat(template.body, autoValues);
+  } else if (format === 'AUTO' && !template?.body) {
+    rendered = { text: corrected, entities: corrected === rawOriginal ? originalEntities : [] };
+  } else {
+    rendered = { text: template?.body ? applyTemplate(template.body, values) : corrected, entities: [] };
+  }
+  if (!rendered.text && settings?.missingDataText) {
+    rendered = format === 'AUTO'
+      ? renderAutoFormat(settings.missingDataText, values)
+      : { text: applyTemplate(settings.missingDataText, values), entities: [] };
+  }
+  const appendRendered = (current, addition) => {
+    const extra = typeof addition === 'string' ? { text: addition, entities: [] } : addition;
+    if (!extra.text) return current;
+    const base = current.text ? current.text.length + 2 : 0;
+    return {
+      text: [current.text, extra.text].filter(Boolean).join('\n\n'),
+      entities: [...current.entities, ...extra.entities.map(entity => ({ ...entity, offset: base + entity.offset }))],
+    };
+  };
   if (settings?.hashtags && !String(template?.body ?? '').includes('{hashtags}')) {
-    output = appendHashtags(output, settings.hashtags);
+    const withTags = appendHashtags(rendered.text, settings.hashtags);
+    if (withTags !== rendered.text) rendered = appendRendered(rendered, withTags.slice(rendered.text.length).trim());
   }
   const signature = Number(settings?.signatureEnabled) ? String(settings?.signatureText ?? '').trim() : '';
   if (signature && !/\{firma\}/i.test(String(template?.body ?? ''))) {
-    output = [String(output ?? '').trim(), format === 'HTML' ? escapeHtml(signature) : signature].filter(Boolean).join('\n\n');
+    rendered = appendRendered(rendered, format === 'AUTO' ? renderAutoFormat(signature) : (format === 'HTML' ? escapeHtml(signature) : signature));
   }
+  const output = rendered.text;
+  const outputEntities = rendered.entities;
 
   let buttons = [];
   for (const source of [specificTemplate, template]) {
@@ -473,7 +513,10 @@ async function completeManualPublication(post, channelId) {
       message_id: post.message_id,
       [isMedia ? 'caption' : 'text']: output,
       ...(mode ? { parse_mode: mode } : {}),
-      ...(!mode && rawOriginal && output.startsWith(rawOriginal)
+      ...(format === 'AUTO' && outputEntities.length
+        ? (isMedia ? { caption_entities: outputEntities } : { entities: outputEntities })
+        : {}),
+      ...(!mode && format !== 'AUTO' && rawOriginal && output.startsWith(rawOriginal)
         ? (isMedia
           ? (Array.isArray(post.caption_entities) ? { caption_entities: post.caption_entities } : {})
           : (Array.isArray(post.entities) ? { entities: post.entities } : {}))

@@ -9,6 +9,7 @@ import { defaultFilterConfig, mergeFilterConfigs, evaluateFilters, filterFingerp
 import { parseForwardDelays, normalizeTextLineBreaks, sendWithFloodProtection } from '../lib/forwarding.js';
 import { sendTopicNotification } from '../lib/notifications.js';
 import { linkCerebro, unlinkCerebro, mirrorToCerebro } from '../lib/cerebro.js';
+import { renderAutoFormat } from '../lib/format_auto.js';
 
 const OWNER_ID = 8424447837;
 const now = () => Date.now();
@@ -25,10 +26,22 @@ function resolveFormat(format, body = '') {
       return 'RICH_MESSAGE';
     }
   } catch {}
-  if (/<\/?(?:b|i|u|s|strong|em|a|code|pre|tg-spoiler)\b/i.test(source)) return 'HTML';
-  if (source.includes('\\_') || source.includes('\\.') || source.includes('\\!') || source.includes('\\-')) return 'MARKDOWNV2';
-  if (/\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|_[^_]+_|\*[^*]+\*/.test(source)) return 'MARKDOWN';
-  return 'OFF';
+  // AUTO mezcla HTML + Markdown/MarkdownV2 y blockquote contraído en entities.
+  return 'AUTO';
+}
+
+function appendAutoRendered(current, addition) {
+  const extra = typeof addition === 'string' ? { text: addition, entities: [] } : addition;
+  if (!extra.text) return current;
+  const base = current.text ? current.text.length + 2 : 0;
+  return { text: [current.text, extra.text].filter(Boolean).join('\n\n'),
+    entities: [...current.entities, ...extra.entities.map(entity => ({ ...entity, offset: base + entity.offset }))] };
+}
+function shiftedEntities(entities, sourceText, chunk) {
+  const start = String(sourceText ?? '').indexOf(chunk);
+  if (start < 0 || !Array.isArray(entities)) return [];
+  return entities.filter(entity => entity.offset >= start && entity.offset + entity.length <= start + chunk.length)
+    .map(entity => ({ ...entity, offset: entity.offset - start }));
 }
 
 function validateRichTemplate(value) {
@@ -386,7 +399,7 @@ const HELP = [
   '/addadmin ID — autorizar un administrador (solo propietario)',
   '/deladmin ID — retirar un administrador (solo propietario)',
   '',
-  'Formatos: AUTO, HTML, Markdown, MarkdownV2, OFF y RICH_MESSAGE (JSON válido).',
+  'Formatos: AUTO (mezcla HTML + Markdown/MarkdownV2 a la vez, incluido <blockquote expandable>…</blockquote> o > cita con || al final), HTML, Markdown, MarkdownV2, OFF y RICH_MESSAGE (JSON válido).',
   'Variables de bienvenida: {mencion}, {nombre}, {username}, {userid}, {canal}.',
   'Autolimpieza: los mensajes de servicio de Telegram (entradas/salidas, cambios de título/foto, mensajes fijados, temas y eventos automáticos) se eliminan automáticamente cuando Telegram permite borrarlos. El bot necesita el permiso can_delete_messages; los mensajes normales y publicaciones se conservan.',
   'El bot debe tener permisos de administrador en cada canal/grupo. Los comandos que modifican canales requieren que tengas permisos de administración sobre ese canal.',
@@ -2014,10 +2027,23 @@ export default async function (message) {
           };
           const applyVariables = value => Object.entries(values).reduce((result, [key, replacement]) => result.replaceAll(key, replacement), String(value ?? ''));
           let caption = template?.body ? applyVariables(template.body) : sourceCaption;
-          if (settings.hashtags && !String(template?.body ?? '').includes('{hashtags}') && !caption.includes(settings.hashtags)) caption += (caption ? '\n\n' : '') + settings.hashtags;
+          let captionEntities = [];
+          if (format === 'AUTO' && template?.body) {
+            const autoValues = Object.fromEntries(Object.entries(values).map(([key, value]) => [key.replace(/[{}]/g, ''), value]));
+            autoValues.contenido = { text: sourceCaption, entities: source.caption_entities ?? [] };
+            autoValues.texto = { text: captionText, entities: captionText === sourceCaption ? (source.caption_entities ?? []) : [] };
+            autoValues.descripcion = { text: values['{descripcion}'], entities: values['{descripcion}'] === sourceCaption ? (source.caption_entities ?? []) : [] };
+            const renderedCaption = renderAutoFormat(template.body, autoValues);
+            caption = renderedCaption.text; captionEntities = renderedCaption.entities;
+          }
+          if (settings.hashtags && !String(template?.body ?? '').includes('{hashtags}') && !caption.includes(settings.hashtags)) {
+            const appended = appendAutoRendered({ text: caption, entities: captionEntities }, settings.hashtags);
+            caption = appended.text; captionEntities = appended.entities;
+          }
           if (caption) {
             copyOptions.caption = caption;
-            if (format !== 'OFF') copyOptions.parse_mode = format === 'MARKDOWN' ? 'Markdown' : format === 'MARKDOWNV2' ? 'MarkdownV2' : 'HTML';
+            if (format === 'AUTO' && captionEntities.length) copyOptions.caption_entities = captionEntities;
+            else if (format !== 'OFF' && format !== 'AUTO') copyOptions.parse_mode = format === 'MARKDOWN' ? 'Markdown' : format === 'MARKDOWNV2' ? 'MarkdownV2' : 'HTML';
           }
         }
         sent = await api.copyMessage(copyOptions);
@@ -2068,10 +2094,31 @@ export default async function (message) {
           };
           const applyVariables = value => Object.entries(values).reduce((result, [key, replacement]) => result.replaceAll(key, replacement), String(value ?? ''));
           let rendered = template?.body ? applyVariables(template.body) : corrected;
-          if (settings.hashtags && !String(template?.body ?? '').includes('{hashtags}') && !rendered.includes(settings.hashtags)) rendered += '\n\n' + settings.hashtags;
-          const extra = format === 'OFF' ? {} : { parse_mode: format === 'MARKDOWN' ? 'Markdown' : format === 'MARKDOWNV2' ? 'MarkdownV2' : 'HTML' };
+          let renderedEntities = [];
+          if (format === 'AUTO') {
+            const bodyEntities = shiftedEntities(message.entities, message.text, body);
+            if (template?.body) {
+              const autoValues = Object.fromEntries(Object.entries(values).map(([key, value]) => [key.replace(/[{}]/g, ''), value]));
+              autoValues.contenido = { text: body, entities: bodyEntities };
+              autoValues.texto = { text: corrected, entities: corrected === body ? bodyEntities : [] };
+              autoValues.descripcion = { text: values['{descripcion}'], entities: values['{descripcion}'] === body ? bodyEntities : [] };
+              const autoRendered = renderAutoFormat(template.body, autoValues);
+              rendered = autoRendered.text; renderedEntities = autoRendered.entities;
+            } else {
+              const autoRendered = renderAutoFormat(corrected);
+              rendered = autoRendered.text;
+              renderedEntities = corrected === body && bodyEntities.length ? bodyEntities : autoRendered.entities;
+            }
+          }
+          if (settings.hashtags && !String(template?.body ?? '').includes('{hashtags}') && !rendered.includes(settings.hashtags)) {
+            const appended = appendAutoRendered({ text: rendered, entities: renderedEntities }, settings.hashtags);
+            rendered = appended.text; renderedEntities = appended.entities;
+          }
+          const extra = format === 'AUTO'
+            ? (renderedEntities.length ? { entities: renderedEntities } : {})
+            : format === 'OFF' ? {} : { parse_mode: format === 'MARKDOWN' ? 'Markdown' : format === 'MARKDOWNV2' ? 'MarkdownV2' : 'HTML' };
           sent = await api.sendMessage({ chat_id: id, text: rendered, ...extra, ...replyMarkup });
-          payload = { text: rendered, format };
+          payload = { text: rendered, entities: renderedEntities, format };
         }
       }
       const messageId = sent.message_id ?? sent.message_ids?.[0] ?? now();
